@@ -418,7 +418,7 @@ async function syncTodoWidget(ctx: ExtensionContext, pi: Pick<ExtensionAPI, "app
 		}
 
 		return {
-			render(width: number): string[] {
+			render(width: number): readonly string[] {
 				const lineWidth = Math.max(8, width);
 				const spinner =
 					TODO_SPINNER_FRAMES[Math.floor(Date.now() / TODO_SPINNER_INTERVAL_MS) % TODO_SPINNER_FRAMES.length] ?? "•";

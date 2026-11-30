@@ -12,7 +12,7 @@ const theme = {
 	bold: (text: string) => text,
 };
 
-function renderComponent(component: { render(width: number): string[] }): string {
+function renderComponent(component: { render(width: number): readonly string[] }): string {
 	return component
 		.render(240)
 		.map((line) => line.trimEnd())

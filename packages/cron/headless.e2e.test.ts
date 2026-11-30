@@ -59,7 +59,21 @@ describe("cron extension headless pi load", () => {
 	const maybeIt = hasPiBinary() ? it : it.skip;
 
 	maybeIt("loads in pi headless offline mode without starting an agent turn", () => {
-		const tempAgentDir = join(tmpdir(), `pi-cron-headless-${process.pid}-${Date.now()}-${Math.random()}`);
+		const root = mkdtempSync(join(tmpdir(), "pi-cron-headless-"));
+		const tempAgentDir = join(root, "agent");
+		mkdirSync(tempAgentDir, { recursive: true });
+		// Pi 1.7 prints "No models available" to stderr in print mode, so give it the offline model.
+		const provider = join(root, "provider.mjs");
+		writeFileSync(provider, usageProvider);
+		writeFileSync(
+			join(tempAgentDir, "settings.json"),
+			JSON.stringify({
+				packages: [],
+				extensions: [provider],
+				defaultProvider: "cron-usage",
+				defaultModel: "deterministic",
+			}),
+		);
 		const result = spawnSync("pi", ["-p", "--no-session", "--no-tools", "--offline", "-e", extensionPath], {
 			cwd: agentDir,
 			encoding: "utf-8",
@@ -70,9 +84,10 @@ describe("cron extension headless pi load", () => {
 				PI_OFFLINE: "1",
 			},
 		});
-		rmSync(tempAgentDir, { recursive: true, force: true });
+		rmSync(root, { recursive: true, force: true });
 
 		expect(result.status).toBe(0);
+		expect(result.stdout).toBe("");
 		expect(result.stderr).toBe("");
 	});
 

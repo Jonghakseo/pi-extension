@@ -321,7 +321,7 @@ export class SubagentSessionReplayOverlay {
 		tui.requestRender();
 	}
 
-	render(width: number, _height: number, theme: any): string[] {
+	render(width: number, _height: number, theme: any): readonly string[] {
 		const container = new Container();
 		const pad = "  ";
 		const innerWidth = Math.max(MIN_INNER_WIDTH, width - OVERLAY_HORIZONTAL_MARGIN);

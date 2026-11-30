@@ -436,7 +436,7 @@ export function registerMemoryLayer(pi: ExtensionAPI): MemoryLayerHandlers {
 			let actionMenu: MemoryActionMenuComponent | null = null;
 			let deleteConfirm: MemoryDeleteConfirmComponent | null = null;
 			let activeComponent: {
-				render: (width: number) => string[];
+				render: (width: number) => readonly string[];
 				invalidate: () => void;
 				handleInput?: (data: string) => void;
 				focused?: boolean;
@@ -445,7 +445,7 @@ export function registerMemoryLayer(pi: ExtensionAPI): MemoryLayerHandlers {
 
 			const setActive = (
 				c: {
-					render: (w: number) => string[];
+					render: (w: number) => readonly string[];
 					invalidate: () => void;
 					handleInput?: (data: string) => void;
 					focused?: boolean;

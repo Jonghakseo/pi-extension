@@ -37,7 +37,7 @@ type WidgetFactory = (
 	tui: unknown,
 	theme: WidgetTheme,
 ) => {
-	render(width: number): string[];
+	render(width: number): readonly string[];
 	invalidate?(): void;
 	dispose?(): void;
 };
@@ -225,7 +225,7 @@ export function updateCommandRunsWidget(store: SubagentStore, ctx?: WidgetRender
 				const content = new Text("", 0, 0);
 				box.addChild(content);
 				return {
-					render(width: number): string[] {
+					render(width: number): readonly string[] {
 						const innerWidth = Math.max(1, width - 2);
 						content.setText(theme.fg("accent", truncatePlainToWidth(PARENT_HINT, innerWidth)));
 						return box.render(width);
@@ -281,7 +281,7 @@ export function updateCommandRunsWidget(store: SubagentStore, ctx?: WidgetRender
 				box.addChild(content);
 
 				return {
-					render(width: number): string[] {
+					render(width: number): readonly string[] {
 						const innerWidth = Math.max(1, width - 2);
 						content.setText(composeRunLine(run, activeCtx, theme, innerWidth));
 						return box.render(width);

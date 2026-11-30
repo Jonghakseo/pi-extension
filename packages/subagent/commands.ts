@@ -193,7 +193,7 @@ class SubagentHistoryOverlay {
 		tui.requestRender();
 	}
 
-	render(width: number, _height: number, theme: any): string[] {
+	render(width: number, _height: number, theme: any): readonly string[] {
 		const container = new Container();
 		const pad = "  ";
 		const innerWidth = Math.max(20, width - 6);
@@ -275,7 +275,7 @@ class SubagentHistoryOverlay {
 class SubagentLastResponseOverlay {
 	private scrollOffset = 0;
 	private cachedWidth = -1;
-	private wrappedLines: string[] = [];
+	private wrappedLines: readonly string[] = [];
 
 	constructor(
 		private title: string,
@@ -290,7 +290,7 @@ class SubagentLastResponseOverlay {
 		return Math.max(6, rows - 10);
 	}
 
-	private getWrappedLines(width: number): string[] {
+	private getWrappedLines(width: number): readonly string[] {
 		if (this.cachedWidth !== width) {
 			this.cachedWidth = width;
 			this.wrappedLines = new Text(this.content, 0, 0).render(width);
@@ -322,7 +322,7 @@ class SubagentLastResponseOverlay {
 		tui.requestRender();
 	}
 
-	render(width: number, _height: number, theme: any): string[] {
+	render(width: number, _height: number, theme: any): readonly string[] {
 		const container = new Container();
 		const pad = "  ";
 		const boxWidth = Math.max(24, width - 10);

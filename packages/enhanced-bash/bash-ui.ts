@@ -56,7 +56,7 @@ export class BashCallPreview implements Component {
 		private readonly theme: Theme,
 	) {}
 
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		const header = truncateToWidth(this.header, width, this.theme.fg("accent", "..."));
 		const commandPreview = this.formatCommandPreview(width);
 		this.text.setText(commandPreview ? `${header}\n${this.theme.fg("dim", commandPreview)}` : header);

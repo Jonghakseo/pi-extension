@@ -17,7 +17,7 @@ const theme = {
 };
 const ansiColorPattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
-function render(component: { render(width: number): string[] }): string {
+function render(component: { render(width: number): readonly string[] }): string {
 	return component
 		.render(240)
 		.map((line) => line.replace(ansiColorPattern, "").trimEnd())

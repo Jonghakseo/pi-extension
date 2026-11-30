@@ -1,6 +1,6 @@
 --- a/dist/core/tools/bash.js
 +++ b/dist/core/tools/bash.js
-@@ -58,6 +58,10 @@
+@@ -71,6 +71,10 @@
              }
              catch {
                  throw new Error(`Working directory does not exist: ${cwd}\nCannot execute ${shellName} commands.`);
