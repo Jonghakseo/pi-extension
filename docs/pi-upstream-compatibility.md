@@ -2,6 +2,29 @@
 
 이 문서는 `pi-extension` 모노레포를 Pi 본체의 다음 릴리스에 맞춰 업데이트할 때 같은 조사를 반복하지 않기 위한 기준 문서다.
 
+## 1.7.0 업데이트 조사 (2026-11-30)
+
+전역 CLI와 npm 최신이 모두 `1.7.0`이다. 저장소 SDK를 `1.4.0 → 1.7.0`으로 올렸고 전역 설치는 바꾸지 않았다. 공식 coding-agent, pi-ai, pi-tui, agent CHANGELOG의 `1.5.0`~`1.7.0`(`1.5.1`, `1.5.2`, `1.6.0`, `1.6.1` 포함)을 확인했다.
+
+| 변경 내역 | 저장소 영향과 조치 |
+| --- | --- |
+| pi-tui `1.6.0` Breaking: `Component.render()`가 `readonly string[]` 반환, `Container`는 캐시 배열 재사용([#9549](https://github.com/earendil-works/pi/issues/9549)) | typecheck에서 `enhanced-bash`, `subagent`(`commands`, `replay`, `widget`), `todo-write`, `memory-layer`와 테스트 헬퍼 2곳이 실패. 모두 결과를 그대로 반환하거나 `slice`/spread로 복사만 해서 in-place 변경은 없다. 선언 타입만 `readonly string[]`로 바꿨다. `super.render()` 변경 사용처 없음. |
+| pi-ai `1.5.0` Breaking: main entry가 TypeBox를 re-export하지 않음, tool 인자 검증이 pi-schema로 이동(`Type.Refine`, `BigInt`, `Undefined`, `Codec`, `Format.Set` 미적용) | 저장소는 `Type`을 `typebox`/`@sinclair/typebox`에서 직접 import하고 JSON Schema 밖 기능을 쓰지 않는다. 영향 없음. |
+| coding-agent `1.6.1`/`1.7.0` Breaking: `SettingsManager.getShowCacheMissNotices()`, `getEnableInstallTelemetry()` 등 제거 | 사용처 없음. |
+| pi-ai `1.5.1` `openai-completions`의 빈 `tools` 생략, coding-agent `1.5.1` `GrepOperations.readFile` deprecated, pi-ai `1.6.0` `mapStopReasonString` 제거 | 사용처 없음. |
+| `1.6.0`/`1.7.0` print·JSON·RPC 모드가 시작 진단(모델 없음, 잘못된 `models.json`)을 stderr에 보고 | `cron/headless.e2e.test.ts`의 `stderr === ""` 단언이 `Warning: No models available`로 실패. extension 없이도 나오는 호스트 경고라 테스트가 같은 파일의 오프라인 `usageProvider`를 기본 모델로 쓰게 바꾸고, turn이 시작되지 않는지 `stdout === ""`도 확인한다. |
+| `1.6.0` `pi.exec`가 signal 종료를 `128 + N`으로 보고, `1.5.0` `maxBuffer`/`truncated` 추가 | `open-pr`, `diff-review`는 `code` 비교만 한다. signal 종료가 실패로 잡히는 쪽이라 변경 없음. |
+| `1.5.0` `ctx.ui.custom({ blocked })`, `1.6.1` `blockedKind`, 주입형 `keyHint()`/`keyText()` | 후속 작업에서 `ask-user-question` 폼에 `blocked: { kind: "question" }`을 적용했다. 구버전 호스트는 이 옵션을 무시한다. `confirm()`은 기본값이 `"permission"`이라 `claude-hooks-bridge`는 그대로 둔다. `keyHint()` 사용처는 없다. |
+| `1.5.0` macOS bash abort 수정([#11252](https://github.com/earendil-works/pi/issues/11252)) | 프로세스 그룹 종료 경로 수정이다. `1.7.0` `bash.js`에도 `fsAccess()`와 `spawn()` 사이 중단 확인이 없어 patch 유지. |
+| `1.5.0` GPT-6.1 Terra, `1.6.0` GPT-6.2 Astra/Sol 추가, `openai-codex` 기본 모델이 `gpt-6.2-sol` | 후속 작업에서 `codex-fast-mode` 대상에 세 모델을 추가했다. 근거는 [Codex speed 문서](https://developers.openai.com/codex/speed)의 Fast mode 지원 모델 목록과, Fast를 `priority`로 보내는 [Codex CLI 소스](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/config_types.rs)다. 로컬 Codex 로그인 refresh token이 만료돼 실제 요청 검증은 하지 못했다. |
+
+적용:
+- 루트 `devDependencies` 3개와 `pnpm.overrides` 4개를 `1.7.0`으로 변경. peer 범위 유지.
+- patch 내용은 그대로 두고 hunk 위치(`-58` → `-71`)만 맞춰 `patches/pi-coding-agent@1.7.0.patch`로 재생성, `pnpm-workspace.yaml` 갱신. 설치본에 hunk 적용 확인.
+- `pnpm-lock.yaml`: Pi 계열이 `1.7.0`으로 바뀌고 `pi-schema`가 추가됐다. 전이 의존성은 `@google/genai` 2.21.0 → 3.6.1, `openai` 7.19.0 → 7.59.0, `undici` 8.10.2 → 8.12.4, `minimatch` 10 → 11, `grok-mermaid` → `lovely-mermaid`, `@isaacs/nonrecursive-glob-match` 추가.
+- 검증: `pnpm run verify:strict` 통과(Biome 505개 파일, 167개 파일 2,016개 테스트, 지정 소스 coverage 100%). `env -i` 격리 환경에서 `discoverAndLoadExtensions()`로 28개 entrypoint 로드, errors 0건.
+- 보류: `codex-fast-mode`의 body 주입을 pi-ai `serviceTier`/`textVerbosity` 옵션으로 바꾸면 Pi가 priority 비용 배수를 적용한다. 하지만 `streamSimple()`의 `buildBaseOptions()`가 두 옵션을 전달하지 않고, `stream()`을 직접 부르려면 비공개 thinking clamp 로직을 복제해야 해서 적용하지 않았다.
+
 ## 1.4.0 업데이트 조사 (2026-10-24)
 
 전역 CLI와 npm 최신이 모두 `1.4.0`이다. 저장소 SDK를 `1.2.0 → 1.4.0`으로 올렸고 전역 설치는 바꾸지 않았다. 공식 coding-agent, pi-ai, pi-tui, agent CHANGELOG의 `1.3.0`, `1.4.0`을 확인했다.
