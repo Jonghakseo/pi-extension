@@ -139,11 +139,28 @@ describe("ask-user-question/form-ui", () => {
 
 		const result = await runAskUserQuestionForm(ctx, { title: "Title", description: "Desc" }, questions);
 		expect(custom).toHaveBeenCalledTimes(1);
+		expect(custom).toHaveBeenCalledWith(expect.any(Function), { blocked: { kind: "question", message: "Title" } });
 		expect(result).toEqual({
 			title: "Title",
 			questions,
 			answers: [{ id: "text", type: "text", value: "seed!", wasCustom: true }],
 			cancelled: false,
 		});
+	});
+
+	it.each([
+		{ title: "Deploy?\nThis ships to production.", prompts: ["Pick"], message: "Deploy?" },
+		{ title: "  ", prompts: ["Which branch?\nOnly local ones.", "Why?"], message: "Which branch?" },
+		{ title: undefined, prompts: [], message: "Question" },
+	])("reports pi as blocked on a question with $message", async ({ title, prompts, message }) => {
+		const questions = normalizeQuestions(
+			prompts.map((prompt, index) => ({ id: `q${index}`, type: "text" as const, prompt })),
+		);
+		const custom = vi.fn(async () => ({ title, questions, answers: [], cancelled: true }));
+		const ctx = { hasUI: true, ui: { custom } } as unknown as ExtensionContext;
+
+		await runAskUserQuestionForm(ctx, { title }, questions);
+
+		expect(custom).toHaveBeenCalledWith(expect.any(Function), { blocked: { kind: "question", message } });
 	});
 });

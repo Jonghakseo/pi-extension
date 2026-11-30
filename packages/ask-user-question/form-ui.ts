@@ -117,18 +117,26 @@ export async function runAskUserQuestionForm(
 		return buildFormResultFromBridgeResult(params, questions, result);
 	}
 
-	return ctx.ui.custom<FormResult>((tui, theme, _keybindings, done) => {
-		const editor = new Editor(tui, createEditorTheme(theme));
-		editor.setAutocompleteProvider(createFileAutocompleteProvider(ctx.cwd));
-		return createFormController({
-			title: params.title,
-			description: params.description,
-			questions,
-			answerState: createAnswerState(questions),
-			editor,
-			theme,
-			requestRender: () => tui.requestRender(),
-			done,
-		});
-	});
+	return ctx.ui.custom<FormResult>(
+		(tui, theme, _keybindings, done) => {
+			const editor = new Editor(tui, createEditorTheme(theme));
+			editor.setAutocompleteProvider(createFileAutocompleteProvider(ctx.cwd));
+			return createFormController({
+				title: params.title,
+				description: params.description,
+				questions,
+				answerState: createAnswerState(questions),
+				editor,
+				theme,
+				requestRender: () => tui.requestRender(),
+				done,
+			});
+		},
+		{ blocked: { kind: "question", message: blockedMessage(params.title, questions) } },
+	);
+}
+
+function blockedMessage(title: string | undefined, questions: NormalizedQuestion[]): string {
+	const source = title?.trim() || questions[0]?.prompt.trim() || "Question";
+	return source.split("\n", 1)[0].trim();
 }
