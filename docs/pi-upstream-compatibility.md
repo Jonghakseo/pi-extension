@@ -2,6 +2,30 @@
 
 이 문서는 `pi-extension` 모노레포를 Pi 본체의 다음 릴리스에 맞춰 업데이트할 때 같은 조사를 반복하지 않기 위한 기준 문서다.
 
+## 1.8.0 업데이트 조사 (2026-12-05)
+
+npm 최신이 `1.8.0`이다. 저장소 SDK를 `1.7.0 → 1.8.0`으로 올렸고 전역 설치는 바꾸지 않았다. coding-agent [CHANGELOG `1.8.0`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/CHANGELOG.md)을 읽고, 판단이 갈리는 항목은 `1.7.0`/`1.8.0` tarball의 dist를 비교했다.
+
+| 변경 내역 | 저장소 영향과 조치 |
+| --- | --- |
+| Breaking: `getShellConfig()`가 Windows Git Bash에서 `commandTransport: "env"`, 새 `SHELL_COMMAND_ENV_VAR` export([#12340](https://github.com/earendil-works/pi/issues/12340)) | `getShellConfig`/`commandTransport` 사용처 없음. `enhanced-bash`는 자체 spawn 경로라 무관. |
+| Breaking: `SessionManager.open(path)`에 `sessionDir`가 없으면 새 세션을 cwd 기본 폴더에 만듦, `usesDefaultSessionDir()` 의미 변경, `getCustomSessionDir()` 추가 | `memory-layer/main.test.ts`만 `open(file, sessionDir)`로 폴더를 넘긴다. 영향 없음. |
+| Breaking: OpenRouter `openrouter-images` → `openrouter-chat-images` | 사용처 없음. |
+| 기능 반영: `pi.appendUsage()`([#12654](https://github.com/earendil-works/pi/issues/12654)) | `subagent`가 자식 `pi` 프로세스의 assistant `message_end`마다 usage를 부모 세션에 `kind: "subagent"`, `note: <agent>`로 기록한다. 부모 footer 비용과 `/session` 통계가 subagent 토큰을 센다. `appendUsage`가 없는 구버전 호스트는 건너뛰고, `store.disposed` 뒤나 stale context 예외는 무시한다. `subagent-usage-ledger.test.ts`가 runner 연결을 고정(호출 제거 시 실패 확인). |
+| `session_before_tree`의 `entriesToSummarize`에 선택한 메시지 포함, `/tree` leaf 선택, 입력 prefill 커서·undo·`modifyOtherKeys` 키 입력 수정 | 이 이벤트·우회 코드 사용처 없음. 다이얼로그 키 입력 수정은 `ask-user-question` 등 extension 입력 다이얼로그에 코드 변경 없이 상속. |
+| idle 세션에 같은 tick `prompt()` 두 번 시 두 번째를 queue([#12186](https://github.com/earendil-works/pi/issues/12186)) | `Agent is already processing` 우회 코드 없음. `delayed-action`/`until`/delivery-guard는 `isIdle()` 분기라 그대로 상속. |
+| codemode `models.classify()` 결정 모델 추가(OpenCode, Baseten) | `task/routing/evaluate.ts`는 `ctx.modelRegistry.classify()`를 호출만 한다. 모델 선택은 호스트 설정이라 변경 없음. |
+| 터미널 소실 시 세션 정리 후 129 종료, provider 재시도(Google `MALFORMED_RESPONSE`, Bedrock, `upstream_error`), Codex WebSocket, Groq/Gemini/DeepSeek 수정, MCP `2026-07-28`, llama.cpp `/model` | 코드 변경 없이 상속하거나 저장소 경로와 무관. `claude-mcp-bridge`는 Pi MCP를 쓰지 않고 자체 브리지다. |
+| `cross-spawn` 7.1.2(GHSA-ghv9-86vm-4v8m), `minimatch` 11.0.9(GHSA-cf2h-pxjq-68xw 외 2건) | lockfile 전이 의존성으로 반영. |
+| bash abort | `1.8.0` `bash.js`에도 `fsAccess()`와 `spawn()` 사이 중단 확인이 없어 patch 유지. |
+
+적용:
+- 루트 `devDependencies` 3개와 `pnpm.overrides` 4개를 `1.8.0`으로 변경. peer 범위 유지.
+- `bash.js`의 spawn 직전 문맥이 `commandTransport` 처리로 바뀌어 hunk 뒤쪽 문맥만 새로 맞춰 `patches/pi-coding-agent@1.8.0.patch`로 재작성, `pnpm-workspace.yaml` 갱신. 설치본에서 원본 tarball과 다른 파일이 `dist/core/tools/bash.js` 하나임을 확인.
+- `pnpm-lock.yaml`: Pi 계열(`pi-codemode`, `pi-mcp`, `pi-schema`, `pi-telemetry` 포함) `1.8.0`, `cross-spawn` 7.0.6 → 7.1.2, `minimatch` 11.0.3 → 11.0.9.
+- 검증: Biome strict(509개 파일), typecheck, vitest 168개 파일 2,043개 테스트, `pnpm run check`, `coverage:check` 통과. 패키지별 테스트 통과(`skill-tmux-terminal`은 tmux 3.8 설치 후 18개 통과). 작업 중 추가된 미추적 `skill-rigorous-engineering`은 제외했다. `env -i` 격리 환경에서 `discoverAndLoadExtensions()`로 28개 entrypoint 로드, errors 0건.
+- 실행 안 함: 실제 Pi TUI에서 subagent 실행 후 footer 비용 확인.
+
 ## 1.7.0 업데이트 조사 (2026-11-30)
 
 전역 CLI와 npm 최신이 모두 `1.7.0`이다. 저장소 SDK를 `1.4.0 → 1.7.0`으로 올렸고 전역 설치는 바꾸지 않았다. 공식 coding-agent, pi-ai, pi-tui, agent CHANGELOG의 `1.5.0`~`1.7.0`(`1.5.1`, `1.5.2`, `1.6.0`, `1.6.1` 포함)을 확인했다.
