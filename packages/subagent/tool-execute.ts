@@ -92,6 +92,7 @@ import type {
 	SubagentDetails,
 	SubagentLaunchSummary,
 } from "./types.js";
+import { createSubagentUsageSink } from "./usage-ledger.js";
 import type { ShortLabelContext } from "./utils/short-label.js";
 import { updateCommandRunsWidget, type WidgetRenderCtx } from "./widget.js";
 
@@ -1488,6 +1489,7 @@ export function createSubagentToolExecute(pi: ExtensionAPI, store: SubagentStore
 								persistedSessionBaseOffset: runState.persistedSessionBaseOffset,
 								...(store.asyncTasks?.provider.supported ? { asyncRunId: runState.id } : {}),
 								onDiagnostic: createRunDiagnosticSink(pi, runState),
+								onAssistantMessage: createSubagentUsageSink(pi, runState.agent, () => !store.disposed),
 							},
 						);
 					});

@@ -211,6 +211,10 @@ Set `PI_SUBAGENT_CONTEXT_GUARD_TOKENS` to a positive integer to override the pro
 
 Set `PI_SUBAGENT_PI_BIN` to an executable path to launch child runs with that binary instead of `pi` from `PATH`. Apps that bundle their own Pi wrapper use this so subagents work without a global Pi install. The path is passed directly to the process (no shell), so spaces are fine. An unset, empty, or whitespace-only value falls back to `pi`.
 
+## Cost tracking
+
+Each child run's model usage is recorded in the parent session with `pi.appendUsage()` (kind `subagent`, the agent name as note), so the footer cost and `/session` stats include subagent tokens. Pi before 1.8.0 has no such API, and the parent footer then shows only its own usage.
+
 ## Escalation
 
 Children receive an `ask_master` tool. Calling it reports a decision or blocker to the parent and immediately terminates the child run. Use it only when the child cannot proceed safely.

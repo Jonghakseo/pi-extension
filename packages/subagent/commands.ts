@@ -92,6 +92,7 @@ import {
 } from "./tool-render.js";
 import type { CommandRunState, SingleResult, SubagentDetails } from "./types.js";
 import { ListAgentsParams, SubagentParams } from "./types.js";
+import { createSubagentUsageSink } from "./usage-ledger.js";
 import { updateCommandRunsWidget, type WidgetRenderCtx } from "./widget.js";
 
 /**
@@ -1512,6 +1513,7 @@ export function registerAll(pi: ExtensionAPI, store: SubagentStore): SubagentReg
 											persistedSessionBaseOffset: runState.persistedSessionBaseOffset,
 											...(store.asyncTasks?.provider.supported ? { asyncRunId: runState.id } : {}),
 											onDiagnostic: createRunDiagnosticSink(pi, runState),
+											onAssistantMessage: createSubagentUsageSink(pi, selectedAgent, () => !store.disposed),
 										},
 									),
 								);
