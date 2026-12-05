@@ -9,5 +9,5 @@
 +            if (signal?.aborted) {
 +                throw new Error("aborted");
              }
-             const commandFromStdin = shellConfig.commandTransport === "stdin";
-             const child = spawn(shellConfig.shell, commandFromStdin ? shellConfig.args : [...shellConfig.args, command], {
+             const transport = shellConfig.commandTransport ?? "argv";
+             const commandFromStdin = transport === "stdin";
