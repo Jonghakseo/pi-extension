@@ -10,10 +10,10 @@
 	],
 	"pnpm": {
 		"overrides": {
-			"@earendil-works/pi-agent-core": "1.7.0",
-			"@earendil-works/pi-ai": "1.7.0",
-			"@earendil-works/pi-coding-agent": "1.7.0",
-			"@earendil-works/pi-tui": "1.7.0"
+			"@earendil-works/pi-agent-core": "1.8.0",
+			"@earendil-works/pi-ai": "1.8.0",
+			"@earendil-works/pi-coding-agent": "1.8.0",
+			"@earendil-works/pi-tui": "1.8.0"
 		}
 	},
 	"scripts": {
@@ -73,9 +73,9 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.5.0",
-		"@earendil-works/pi-ai": "^1.7.0",
-		"@earendil-works/pi-coding-agent": "^1.7.0",
-		"@earendil-works/pi-tui": "^1.7.0",
+		"@earendil-works/pi-ai": "^1.8.0",
+		"@earendil-works/pi-coding-agent": "^1.8.0",
+		"@earendil-works/pi-tui": "^1.8.0",
 		"@sinclair/typebox": "^0.34.49",
 		"@types/node": "^25.7.0",
 		"@vitest/coverage-v8": "^4.1.6",
