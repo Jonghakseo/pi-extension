@@ -54,6 +54,7 @@
 		"tool-execute.ts",
 		"tool-render.ts",
 		"types.ts",
+		"usage-ledger.ts",
 		"widget.ts",
 		"utils/agent-utils.ts",
 		"utils/short-label.ts",

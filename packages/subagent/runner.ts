@@ -43,6 +43,8 @@ export interface RunSingleAgentSessionConfig {
 	sessionFile?: string;
 	persistedSessionBaseOffset?: number;
 	onDiagnostic?: RunnerDiagnosticSink;
+	/** Called with each assistant message the child finishes, for parent-session usage accounting. */
+	onAssistantMessage?: (message: Message) => void;
 }
 
 function normalizeRunSessionConfig(config?: string | RunSingleAgentSessionConfig): RunSingleAgentSessionConfig {
@@ -202,6 +204,7 @@ async function runSingleAgentUntracked(
 	const sessionFile = normalizedSessionConfig.sessionFile;
 	const persistedSessionBaseOffset = normalizedSessionConfig.persistedSessionBaseOffset ?? 0;
 	const onDiagnostic = normalizedSessionConfig.onDiagnostic;
+	const onAssistantMessage = normalizedSessionConfig.onAssistantMessage;
 	const agent = agents.find((a) => a.name === agentName);
 
 	if (!agent) {
@@ -243,6 +246,7 @@ async function runSingleAgentUntracked(
 		sessionFile,
 		persistedSessionBaseOffset,
 		onDiagnostic,
+		onAssistantMessage,
 	);
 }
 
@@ -258,6 +262,7 @@ async function runPiAgent(
 	sessionFile?: string,
 	persistedSessionBaseOffset = 0,
 	onDiagnostic?: RunnerDiagnosticSink,
+	onAssistantMessage?: (message: Message) => void,
 ): Promise<SingleResult> {
 	const observeResource = currentResourceObserver();
 	const args: string[] = ["--mode", "json", "-p"];
@@ -591,6 +596,7 @@ async function runPiAgent(
 							currentResult.usage.cost += usage.cost?.total || 0;
 							currentResult.usage.contextTokens = usage.totalTokens || 0;
 						}
+						onAssistantMessage?.(msg);
 						peakContextTokens = Math.max(peakContextTokens, currentResult.usage.contextTokens);
 						currentResult.peakContextTokens = peakContextTokens;
 						// ④ Proactive context guard: stop just below the provider's real
