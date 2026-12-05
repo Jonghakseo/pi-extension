@@ -7,7 +7,7 @@ compatibility: macOS와 Linux에서만 동작한다(Windows는 WSL 안에서 실
 
 # tmux-terminal
 
-`bash_async`는 유한한 비대화형 작업용이다. 이 helper는 TUI, REPL, stdin, 선택 메뉴처럼 PTY 입력과 화면 캡처가 필요한 경우에만 쓴다. 짧은 동기 `bash` 호출로 이 스크립트를 실행한다.
+백그라운드 실행 도구(`enhanced-bash`의 `bash`에 `runInBackground`, 또는 `bash_async`)는 유한한 비대화형 작업용이다. 이 helper는 TUI, REPL, stdin, 선택 메뉴처럼 PTY 입력과 화면 캡처가 필요한 경우에만 쓴다. 짧은 동기 `bash` 호출로 이 스크립트를 실행한다.
 
 이 도구는 native overlay, attach view, `/attach`, `/dismiss`, 위젯, reattach UI를 제공하지 않는다.
 
@@ -51,7 +51,7 @@ node "$HELPER" start --owner "$PI_SESSION_ID" \
   --command 'psql -d app'
 ```
 
-결과 JSON의 `result.session`을 이후 호출에 사용한다. 개발 서버, 빌드, 테스트, headless 유한 명령에는 이 helper를 쓰지 말고 `bash_async`를 사용한다.
+결과 JSON의 `result.session`을 이후 호출에 사용한다. 개발 서버, 빌드, 테스트, headless 유한 명령에는 이 helper를 쓰지 말고 백그라운드 실행 도구를 사용한다.
 
 ### 2. 화면을 확인하고 입력
 
