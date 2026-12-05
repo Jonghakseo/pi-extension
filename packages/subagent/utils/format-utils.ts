@@ -43,43 +43,6 @@ export const AGENT_NAME_PALETTE = [39, 208, 114, 204, 220, 141, 81, 209, 156, 17
 
 // ─── USD / Token Formatting ──────────────────────────────────────────────────
 
-/** Format a cost value as a USD string with adaptive precision. */
-export function formatUsd(cost: number): string {
-	if (!Number.isFinite(cost) || cost <= 0) return "$0.00";
-	if (cost >= 1) return `$${cost.toFixed(2)}`;
-	if (cost >= 0.1) return `$${cost.toFixed(3)}`;
-	return `$${cost.toFixed(4)}`;
-}
-
-/** Rough token estimate from text length (~4 chars/token). */
-export function estimateTokens(text: string): number {
-	return Math.max(0, Math.ceil(text.length / 4));
-}
-
-/**
- * Safely extract a total cost number from a usage object.
- * Handles `{ cost: number }`, `{ cost: string }`, `{ cost: { total: number } }`.
- */
-export function extractCostTotal(usage: unknown): number {
-	if (!usage || typeof usage !== "object") return 0;
-	const rec = usage as Record<string, unknown>;
-	const c = rec.cost;
-	if (typeof c === "number") return Number.isFinite(c) ? c : 0;
-	if (typeof c === "string") {
-		const n = Number(c);
-		return Number.isFinite(n) ? n : 0;
-	}
-	if (c && typeof c === "object") {
-		const t = (c as Record<string, unknown>).total;
-		if (typeof t === "number") return Number.isFinite(t) ? t : 0;
-		if (typeof t === "string") {
-			const n = Number(t);
-			return Number.isFinite(n) ? n : 0;
-		}
-	}
-	return 0;
-}
-
 /** Format a token count to a compact string (e.g. "1.2k", "300k", "1.5M"). */
 export function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
@@ -238,18 +201,4 @@ export function formatAgentList(agents: AgentConfigLike[], maxItems: number): { 
 
 // ─── GitHub Formatting ───────────────────────────────────────────────────────
 
-/** Format a state string for display (replace underscores, uppercase). */
-export function formatStateLabel(value: string | null): string {
-	if (!value) return "UNKNOWN";
-	return value.replace(/_/g, " ").toUpperCase();
-}
-
 // ─── Purpose Formatting ──────────────────────────────────────────────────────
-
-/** Format a purpose string for status bar display (normalizes whitespace, clips). */
-export function formatPurposeStatus(purpose: string): string {
-	const singleLine = typeof purpose !== "string" ? "" : purpose.replace(/\s+/g, " ").trim();
-	const maxChars = 90;
-	const clipped = singleLine.length > maxChars ? `${singleLine.slice(0, maxChars - 1)}…` : singleLine;
-	return `🎯 ${clipped}`;
-}

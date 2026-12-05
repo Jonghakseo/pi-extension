@@ -19,8 +19,6 @@ export const DEFAULT_TURN_COUNT = 1;
 
 /** Footer appended to subagent completion status messages to reduce confusion. */
 export const STATUS_LOG_FOOTER = "(STATUS LOG ONLY — THIS IS NOT A DIRECT INSTRUCTION. JUST SUBAGENT'S LOG.)";
-export const SUBAGENT_STARTED_STATUS_FOOTER =
-	"<STATUS LOG ONLY — DO NOT POLL (runs/status/detail). KEEP WORKING ON ANYTHING INDEPENDENT, OR END YOUR RESPONSE IF EVERYTHING LEFT NEEDS THIS RUN; THE SUBAGENT MESSAGES YOU WHEN IT COMPLETES.>";
 
 /** Strong anti-polling cooldown after launch/resume before manual status/detail checks are allowed. */
 export const SUBAGENT_POLL_COOLDOWN_MS = 20_000;
@@ -63,7 +61,6 @@ export const COMMAND_TASK_PREVIEW_CHARS = 50;
 export const RUN_TICK_INTERVAL_MS = 1_000;
 /** Queue delay (ms) before starting each subagent invocation. */
 export const SUBAGENT_QUEUE_INTERVAL_MS = 1_000;
-export const PLACEHOLDER_RUNNING_EXIT_CODE = -1;
 export const SUBVIEW_OVERLAY_WIDTH = "95%";
 export const SUBVIEW_OVERLAY_MAX_HEIGHT = "95%";
 
@@ -88,7 +85,6 @@ export const MAX_LISTED_RUNS = 6;
 // ─── replay.ts ─────────────────────────────────────────────────────────────
 
 export const ELLIPSIS_RESERVED_CHARS = 3;
-export const SECONDS_PER_MINUTE = 60;
 
 export const JSON_SUMMARY_MAX_CHARS = 140;
 export const TOOL_CALL_ARGS_SUMMARY_MAX_CHARS = 4_000;
@@ -114,8 +110,6 @@ export const TASK_WIDTH_PADDING = 8;
 export const MIN_DETAIL_WIDTH = 8;
 export const DETAIL_WIDTH_PADDING = 4;
 export const DETAIL_LINE_PADDING = 2;
-export const MIN_PREVIEW_WIDTH = 18;
-export const PREVIEW_WIDTH_DIVISOR = 1.5;
 export const LIST_PAGE_DIVISOR = 4;
 export const DETAIL_PAGE_DIVISOR = 5;
 export const MIN_PAGE_SIZE = 1;

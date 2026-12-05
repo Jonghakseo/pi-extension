@@ -8,7 +8,14 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { FINISHED_GROUP_TTL_MS, MAX_FINISHED_GROUPS, STATUS_OUTPUT_PREVIEW_MAX_CHARS } from "./constants.js";
+import {
+	createDisplayTaskRefreshToken,
+	isDisplayTaskRefreshTokenCurrent,
+	shouldSummarizeSubagentTask,
+	summarizeSubagentDisplayTask,
+} from "./display-task.js";
 import { getSubagentRunStatusLabel } from "./failure-telemetry.js";
+import { appendDisplayTaskUpdate } from "./persisted-session.js";
 import type { SubagentStore } from "./store.js";
 import type {
 	BatchGroupState,
@@ -17,7 +24,60 @@ import type {
 	FinishedGroupSnapshot,
 	PipelineState,
 } from "./types.js";
+import type { ShortLabelContext } from "./utils/short-label.js";
 import { updateCommandRunsWidget, type WidgetRenderCtx } from "./widget.js";
+
+type DisplayTaskSummaryCtx = {
+	model?: ShortLabelContext["model"];
+	modelRegistry?: {
+		getApiKeyAndHeaders?: NonNullable<ShortLabelContext["modelRegistry"]>["getApiKeyAndHeaders"];
+	};
+};
+
+/**
+ * Replaces a run's fallback label with a model-written summary when one arrives.
+ * A summary that arrives after the run was removed or relaunched is dropped.
+ *
+ * By default a `humanOnly` run is not written to the origin session's history,
+ * which matches the command path. The tool path passes `recordHumanOnly: true`
+ * because it always recorded the update: a run started `humanOnly` by a command
+ * and continued through the tool keeps its `deliveryMode`.
+ */
+export function refreshDisplayTaskInBackground(
+	store: SubagentStore,
+	runState: CommandRunState,
+	rawTask: string,
+	ctx: DisplayTaskSummaryCtx | undefined,
+	options: { recordHumanOnly?: boolean } = {},
+): void {
+	if (!shouldSummarizeSubagentTask(rawTask, runState.displayTask ?? "")) return;
+	const registry = ctx?.modelRegistry;
+	if (!ctx?.model || typeof registry?.getApiKeyAndHeaders !== "function") return;
+
+	const refreshToken = createDisplayTaskRefreshToken(runState);
+	void summarizeSubagentDisplayTask(rawTask, {
+		model: ctx.model,
+		modelRegistry: { getApiKeyAndHeaders: registry.getApiKeyAndHeaders.bind(registry) },
+	})
+		.then((displayTask) => {
+			if (!displayTask || runState.removed || store.disposed) return;
+			if (!isDisplayTaskRefreshTokenCurrent(runState, refreshToken)) return;
+			if (displayTask === runState.displayTask) return;
+			runState.displayTask = displayTask;
+			if (options.recordHumanOnly || runState.deliveryMode !== "humanOnly") {
+				appendDisplayTaskUpdate(store.globalLiveRuns.get(runState.id)?.originSessionFile, {
+					runId: runState.id,
+					task: runState.task,
+					displayTask,
+					startedAt: runState.startedAt,
+				});
+			}
+			updateCommandRunsWidget(store);
+		})
+		.catch(() => {
+			// Ignore background summary failures.
+		});
+}
 
 export interface RemoveRunOptions {
 	ctx?: unknown;

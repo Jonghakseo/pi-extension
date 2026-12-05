@@ -32,13 +32,7 @@ import {
 } from "./constants.js";
 import { isContextOverflowText } from "./context-limits.js";
 import { createRunDiagnosticSink } from "./diagnostics.js";
-import {
-	buildSubagentDisplayTaskFallback,
-	createDisplayTaskRefreshToken,
-	isDisplayTaskRefreshTokenCurrent,
-	shouldSummarizeSubagentTask,
-	summarizeSubagentDisplayTask,
-} from "./display-task.js";
+import { buildSubagentDisplayTaskFallback } from "./display-task.js";
 import { ESCALATION_EXIT_CODE, readAndConsumeEscalation } from "./escalation.js";
 import {
 	classifySubagentFailure,
@@ -56,13 +50,14 @@ import {
 } from "./format.js";
 import { clearPendingGroupCompletion, upsertPendingGroupCompletion } from "./group-pending.js";
 import { enqueueSubagentInvocation } from "./invocation-queue.js";
-import { appendDisplayTaskUpdate, getSessionFileSize } from "./persisted-session.js";
+import { getSessionFileSize } from "./persisted-session.js";
 import { invokeWithAutoRetry, MAX_SUBAGENT_AUTO_RETRIES } from "./retry.js";
 import {
 	clearFinishedRuns,
 	evictStaleFinishedGroups,
 	formatCommandRunSummary,
 	formatFinishedGroupStatus,
+	refreshDisplayTaskInBackground,
 	removeRun,
 	retireFinishedGroup,
 	snapshotBatchGroup,
@@ -176,41 +171,6 @@ type SubagentToolExecuteContext = {
 		notify?: (message: string, type?: "info" | "warning" | "error") => void;
 	};
 };
-
-function refreshDisplayTaskInBackground(
-	runState: CommandRunState,
-	rawTask: string,
-	ctx: SubagentToolExecuteContext,
-	store: SubagentStore,
-): void {
-	if (!shouldSummarizeSubagentTask(rawTask, runState.displayTask ?? "")) return;
-	if (!ctx.model || !ctx.modelRegistry?.getApiKeyAndHeaders) return;
-
-	const refreshToken = createDisplayTaskRefreshToken(runState);
-	void summarizeSubagentDisplayTask(rawTask, {
-		model: ctx.model,
-		modelRegistry: {
-			getApiKeyAndHeaders: ctx.modelRegistry.getApiKeyAndHeaders,
-		},
-	})
-		.then((displayTask) => {
-			if (!displayTask || runState.removed || store.disposed) return;
-			if (!isDisplayTaskRefreshTokenCurrent(runState, refreshToken)) return;
-			if (displayTask === runState.displayTask) return;
-			runState.displayTask = displayTask;
-			const originSessionFile = store.globalLiveRuns.get(runState.id)?.originSessionFile;
-			appendDisplayTaskUpdate(originSessionFile, {
-				runId: runState.id,
-				task: runState.task,
-				displayTask,
-				startedAt: runState.startedAt,
-			});
-			updateCommandRunsWidget(store);
-		})
-		.catch(() => {
-			// Ignore background summary failures.
-		});
-}
 
 function stringifyToolCallArguments(args: unknown): string {
 	if (args === undefined || args === null) return "";
@@ -1433,7 +1393,7 @@ export function createSubagentToolExecute(pi: ExtensionAPI, store: SubagentStore
 			store.recentLaunchTimestamps.set(runState.id, runState.startedAt);
 			store.commandWidgetCtx = ctx as WidgetRenderCtx;
 			updateCommandRunsWidget(store, ctx as WidgetRenderCtx);
-			refreshDisplayTaskInBackground(runState, config.taskForDisplay, ctx, store);
+			refreshDisplayTaskInBackground(store, runState, config.taskForDisplay, ctx, { recordHumanOnly: true });
 			return runState;
 		}
 

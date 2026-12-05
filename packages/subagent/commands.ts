@@ -35,13 +35,7 @@ import {
 	SUBVIEW_OVERLAY_WIDTH,
 } from "./constants.js";
 import { createRunDiagnosticSink } from "./diagnostics.js";
-import {
-	buildSubagentDisplayTaskFallback,
-	createDisplayTaskRefreshToken,
-	isDisplayTaskRefreshTokenCurrent,
-	shouldSummarizeSubagentTask,
-	summarizeSubagentDisplayTask,
-} from "./display-task.js";
+import { buildSubagentDisplayTaskFallback } from "./display-task.js";
 import {
 	classifySubagentFailure,
 	getSubagentRunStatusLabel,
@@ -68,11 +62,17 @@ import {
 	registerAgentMentionHighlighting,
 	replaceAgentMentions,
 } from "./mentions.js";
-import { appendDisplayTaskUpdate, getSessionFileSize } from "./persisted-session.js";
+import { getSessionFileSize } from "./persisted-session.js";
 import { SUBAGENT_COMMANDS, type SubagentCommandName } from "./registration-manifest.js";
 import { readSessionReplayItems, SubagentSessionReplayOverlay } from "./replay.js";
 import { invokeWithAutoRetry, MAX_SUBAGENT_AUTO_RETRIES } from "./retry.js";
-import { evictStaleFinishedGroups, getLatestRun, removeRun, trimCommandRunHistory } from "./run-utils.js";
+import {
+	evictStaleFinishedGroups,
+	getLatestRun,
+	refreshDisplayTaskInBackground,
+	removeRun,
+	trimCommandRunHistory,
+} from "./run-utils.js";
 import {
 	getFinalOutput,
 	getLastNonEmptyLine,
@@ -105,43 +105,6 @@ function captureSwitchSession(store: SubagentStore, ctx: any): void {
 	if (typeof ctx?.switchSession === "function" && !store.switchSessionFn) {
 		store.switchSessionFn = ctx.switchSession.bind(ctx);
 	}
-}
-
-function refreshDisplayTaskInBackground(
-	store: SubagentStore,
-	runState: CommandRunState,
-	rawTask: string,
-	ctx: any,
-): void {
-	if (!shouldSummarizeSubagentTask(rawTask, runState.displayTask ?? "")) return;
-	if (!ctx?.model || typeof ctx?.modelRegistry?.getApiKeyAndHeaders !== "function") return;
-
-	const refreshToken = createDisplayTaskRefreshToken(runState);
-	void summarizeSubagentDisplayTask(rawTask, {
-		model: ctx.model,
-		modelRegistry: {
-			getApiKeyAndHeaders: ctx.modelRegistry.getApiKeyAndHeaders.bind(ctx.modelRegistry),
-		},
-	})
-		.then((displayTask) => {
-			if (!displayTask || runState.removed || store.disposed) return;
-			if (!isDisplayTaskRefreshTokenCurrent(runState, refreshToken)) return;
-			if (displayTask === runState.displayTask) return;
-			runState.displayTask = displayTask;
-			if (runState.deliveryMode !== "humanOnly") {
-				const originSessionFile = store.globalLiveRuns.get(runState.id)?.originSessionFile;
-				appendDisplayTaskUpdate(originSessionFile, {
-					runId: runState.id,
-					task: runState.task,
-					displayTask,
-					startedAt: runState.startedAt,
-				});
-			}
-			updateCommandRunsWidget(store);
-		})
-		.catch(() => {
-			// Ignore background summary failures.
-		});
 }
 
 // ─── SubagentHistoryOverlay ───────────────────────────────────────────────────

@@ -2,16 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
 	AGENT_NAME_PALETTE,
 	agentBgIndex,
-	estimateTokens,
-	extractCostTotal,
 	formatAgentList,
 	formatCommandRunSummary,
 	formatContextUsageBar,
-	formatPurposeStatus,
-	formatStateLabel,
 	formatTokens,
 	formatUsageStats,
-	formatUsd,
 	getContextBarColorByRemaining,
 	getRemainingContextPercent,
 	getUsedContextPercent,
@@ -19,99 +14,6 @@ import {
 	truncateLines,
 	truncateToWidthWithEllipsis,
 } from "./format-utils.js";
-
-// ─── formatUsd ───────────────────────────────────────────────────────────────
-
-describe("formatUsd", () => {
-	it("returns $0.00 for zero", () => {
-		expect(formatUsd(0)).toBe("$0.00");
-	});
-
-	it("returns $0.00 for negative values", () => {
-		expect(formatUsd(-5)).toBe("$0.00");
-	});
-
-	it("returns $0.00 for NaN", () => {
-		expect(formatUsd(NaN)).toBe("$0.00");
-	});
-
-	it("returns $0.00 for Infinity", () => {
-		expect(formatUsd(Infinity)).toBe("$0.00");
-	});
-
-	it("formats >= $1 with 2 decimal places", () => {
-		expect(formatUsd(1.5)).toBe("$1.50");
-		expect(formatUsd(100.123)).toBe("$100.12");
-	});
-
-	it("formats >= $0.1 with 3 decimal places", () => {
-		expect(formatUsd(0.123)).toBe("$0.123");
-		expect(formatUsd(0.999)).toBe("$0.999");
-	});
-
-	it("formats < $0.1 with 4 decimal places", () => {
-		expect(formatUsd(0.0001)).toBe("$0.0001");
-		expect(formatUsd(0.0999)).toBe("$0.0999");
-	});
-
-	it("formats very small positive values", () => {
-		expect(formatUsd(0.00001)).toBe("$0.0000");
-	});
-});
-
-// ─── estimateTokens ──────────────────────────────────────────────────────────
-
-describe("estimateTokens", () => {
-	it("returns 0 for empty string", () => {
-		expect(estimateTokens("")).toBe(0);
-	});
-
-	it("estimates ~1 token per 4 chars", () => {
-		expect(estimateTokens("abcd")).toBe(1);
-		expect(estimateTokens("abcde")).toBe(2);
-	});
-
-	it("handles long text", () => {
-		expect(estimateTokens("a".repeat(1000))).toBe(250);
-	});
-
-	it("handles Korean text", () => {
-		const korean = "한글 테스트 문장입니다";
-		expect(estimateTokens(korean)).toBeGreaterThan(0);
-	});
-});
-
-// ─── extractCostTotal ────────────────────────────────────────────────────────
-
-describe("extractCostTotal", () => {
-	it("returns 0 for null/undefined", () => {
-		expect(extractCostTotal(null)).toBe(0);
-		expect(extractCostTotal(undefined)).toBe(0);
-	});
-
-	it("extracts direct number cost", () => {
-		expect(extractCostTotal({ cost: 1.23 })).toBe(1.23);
-	});
-
-	it("extracts string cost", () => {
-		expect(extractCostTotal({ cost: "4.56" })).toBe(4.56);
-	});
-
-	it("extracts nested total", () => {
-		expect(extractCostTotal({ cost: { total: 7.89 } })).toBe(7.89);
-		expect(extractCostTotal({ cost: { total: "10.11" } })).toBe(10.11);
-	});
-
-	it("returns 0 for non-finite", () => {
-		expect(extractCostTotal({ cost: NaN })).toBe(0);
-		expect(extractCostTotal({ cost: Infinity })).toBe(0);
-	});
-
-	it("returns 0 for non-object", () => {
-		expect(extractCostTotal("hello")).toBe(0);
-		expect(extractCostTotal(42)).toBe(0);
-	});
-});
 
 // ─── formatTokens ────────────────────────────────────────────────────────────
 
@@ -420,45 +322,5 @@ describe("formatAgentList", () => {
 		const agents = [{ name: "solo", description: "d", source: "user" }];
 		const result = formatAgentList(agents, 10);
 		expect(result.remaining).toBe(0);
-	});
-});
-
-// ─── formatStateLabel ────────────────────────────────────────────────────────
-
-describe("formatStateLabel", () => {
-	it("returns UNKNOWN for null", () => {
-		expect(formatStateLabel(null)).toBe("UNKNOWN");
-	});
-
-	it("replaces underscores and uppercases", () => {
-		expect(formatStateLabel("in_progress")).toBe("IN PROGRESS");
-		expect(formatStateLabel("open")).toBe("OPEN");
-	});
-
-	it("handles already uppercase", () => {
-		expect(formatStateLabel("MERGED")).toBe("MERGED");
-	});
-});
-
-// ─── formatPurposeStatus ─────────────────────────────────────────────────────
-
-describe("formatPurposeStatus", () => {
-	it("formats with target emoji", () => {
-		expect(formatPurposeStatus("build tests")).toBe("🎯 build tests");
-	});
-
-	it("normalizes whitespace", () => {
-		expect(formatPurposeStatus("  hello   world  ")).toBe("🎯 hello world");
-	});
-
-	it("clips long purposes with ellipsis", () => {
-		const long = "x".repeat(100);
-		const result = formatPurposeStatus(long);
-		expect(result).toContain("…");
-		expect(result.length).toBeLessThan(100);
-	});
-
-	it("handles empty string", () => {
-		expect(formatPurposeStatus("")).toBe("🎯 ");
 	});
 });

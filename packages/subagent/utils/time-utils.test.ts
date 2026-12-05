@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-	formatClock,
 	formatDuration,
 	formatDurationBetween,
 	formatElapsedSince,
-	formatKoreanDuration,
 	formatReplayTime,
 	parseDateSafely,
-	toDelayMs,
-	toEpochMs,
 } from "./time-utils.js";
 
 // ─── formatDuration (existing) ───────────────────────────────────────────────
@@ -78,67 +74,6 @@ describe("formatElapsedSince", () => {
 	});
 });
 
-// ─── toDelayMs ───────────────────────────────────────────────────────────────
-
-describe("toDelayMs", () => {
-	it("converts seconds", () => {
-		expect(toDelayMs(5, "초")).toBe(5000);
-	});
-
-	it("converts minutes", () => {
-		expect(toDelayMs(3, "분")).toBe(180000);
-	});
-
-	it("converts hours", () => {
-		expect(toDelayMs(2, "시간")).toBe(7200000);
-	});
-
-	it("handles zero", () => {
-		expect(toDelayMs(0, "초")).toBe(0);
-	});
-});
-
-// ─── formatKoreanDuration ────────────────────────────────────────────────────
-
-describe("formatKoreanDuration", () => {
-	it("formats seconds for < 1min", () => {
-		expect(formatKoreanDuration(5000)).toBe("5초");
-		expect(formatKoreanDuration(500)).toBe("1초");
-	});
-
-	it("formats minutes for < 1hour", () => {
-		expect(formatKoreanDuration(120000)).toBe("2분");
-		expect(formatKoreanDuration(600000)).toBe("10분");
-	});
-
-	it("formats hours without minutes", () => {
-		expect(formatKoreanDuration(3600000)).toBe("1시간");
-	});
-
-	it("formats hours with minutes", () => {
-		expect(formatKoreanDuration(3660000)).toBe("1시간 1분");
-	});
-
-	it("handles zero", () => {
-		expect(formatKoreanDuration(0)).toBe("1초");
-	});
-});
-
-// ─── formatClock ─────────────────────────────────────────────────────────────
-
-describe("formatClock", () => {
-	it("returns a time string", () => {
-		const result = formatClock(new Date("2026-01-01T14:05:30Z").getTime());
-		// Locale-dependent, just check it contains digits and colons
-		expect(result).toMatch(/\d{2}:\d{2}:\d{2}/);
-	});
-
-	it("returns a string for epoch 0", () => {
-		const result = formatClock(0);
-		expect(result).toMatch(/\d{2}:\d{2}:\d{2}/);
-	});
-});
-
 // ─── parseDateSafely ─────────────────────────────────────────────────────────
 
 describe("parseDateSafely", () => {
@@ -180,31 +115,5 @@ describe("formatReplayTime", () => {
 		const result = formatReplayTime(d);
 		// Locale-dependent, just check format
 		expect(result).toMatch(/\d{2}:\d{2}:\d{2}/);
-	});
-});
-
-// ─── toEpochMs ───────────────────────────────────────────────────────────────
-
-describe("toEpochMs", () => {
-	it("returns 0 for null", () => {
-		expect(toEpochMs(null)).toBe(0);
-	});
-
-	it("returns 0 for empty string", () => {
-		expect(toEpochMs("")).toBe(0);
-	});
-
-	it("parses valid ISO string", () => {
-		const result = toEpochMs("2026-01-01T00:00:00Z");
-		expect(result).toBe(new Date("2026-01-01T00:00:00Z").getTime());
-	});
-
-	it("returns 0 for invalid date string", () => {
-		expect(toEpochMs("not-a-date")).toBe(0);
-	});
-
-	it("parses partial date", () => {
-		const result = toEpochMs("2026-06-15");
-		expect(result).toBeGreaterThan(0);
 	});
 });

@@ -410,15 +410,6 @@ function extractVerb(tokens: string[]): { verb: string; args: string[] } {
 	return { verb: tokens[0], args: tokens.slice(1) };
 }
 
-export function parseSubagentCommandVerb(command: unknown): string | null {
-	if (typeof command !== "string") return null;
-	const trimmed = command.trim();
-	if (!trimmed) return null;
-	const tokenized = tokenizeCli(trimmed);
-	if ("error" in tokenized) return null;
-	return extractVerb(tokenized.tokens).verb;
-}
-
 export function isSubagentAsyncLaunchCommand(command: unknown): boolean {
 	if (typeof command !== "string") return false;
 	const trimmed = command.trim();
