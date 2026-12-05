@@ -85,10 +85,10 @@ pnpm run verify:strict
 - `pnpm run biome:check`: format, lint, and import-order validation with Biome
 - `pnpm run biome:strict`: same as `biome:check`, but fails on warnings via Biome CLI `--error-on-warnings`
 - `pnpm run typecheck`: TypeScript validation with `tsc --noEmit`
-- `pnpm run test`: run all extension tests with Vitest
+- `pnpm run test`: run the full Vitest suite, then the packages’ own Node.js and Python test scripts
 - `pnpm run coverage:check`: run Vitest coverage with 100% thresholds and per-file enforcement for the covered package sources
 - `pnpm run verify`: legacy pre-publish gate (`biome + typecheck + test + workspace check`)
-- `pnpm run verify:strict`: strict gate (`biome:strict + typecheck + test + workspace check + coverage:check`)
+- `pnpm run verify:strict`: run strict Biome and TypeScript checks, the full Vitest suite once with coverage, package-specific tests, then the workspace check. A failure stops the gate.
 
 ## Git hooks
 
@@ -111,6 +111,7 @@ pnpm exec lefthook run pre-push
 
 Coverage is enforced with Vitest's per-file 100% thresholds for the deterministic source modules listed in `vitest.config.ts`:
 
+- `packages/ask-user-question/**/*.ts` (excluding tests)
 - `packages/auto-name/utils/**/*.ts`
 - `packages/clipboard/index.ts`
 - `packages/codex-fast-mode/index.ts`
