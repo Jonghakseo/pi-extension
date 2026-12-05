@@ -7,6 +7,7 @@ const mockDiscoverAgents = vi.fn();
 const mockEnqueueSubagentInvocation = vi.fn();
 const mockRunSingleAgent = vi.fn();
 const mockUpdateCommandRunsWidget = vi.fn();
+const mockRefreshDisplayTaskInBackground = vi.fn();
 const originalStdinIsTTY = process.stdin.isTTY;
 const originalStdoutIsTTY = process.stdout.isTTY;
 
@@ -31,6 +32,11 @@ vi.mock("./invocation-queue.js", () => ({
 vi.mock("./widget.js", () => ({
 	updateCommandRunsWidget: (...args: unknown[]) => mockUpdateCommandRunsWidget(...args),
 }));
+
+vi.mock("./run-utils.js", async () => {
+	const actual = await vi.importActual<typeof import("./run-utils.js")>("./run-utils.js");
+	return { ...actual, refreshDisplayTaskInBackground: mockRefreshDisplayTaskInBackground };
+});
 
 vi.mock("./runner.js", async () => {
 	const actual = await vi.importActual<typeof import("./runner.js")>("./runner.js");
@@ -316,6 +322,43 @@ describe("T09: command/tool metadata integration", () => {
 			expect(store.commandRuns.get(1)).toMatchObject({ status: "done" });
 			expect(store.commandRuns.get(1)?.autoAbortReason).toBeUndefined();
 			expect(store.commandRuns.get(1)?.errorClass).toBeUndefined();
+		});
+
+		it("records the display task when continuing a humanOnly run through the tool", async () => {
+			mockRunSingleAgent.mockResolvedValue(makeResult("worker", "keep going", "continued"));
+			const { createSubagentToolExecute } = await loadToolExecute();
+			const store = createStore();
+			const execute = createSubagentToolExecute(createPi([]) as never, store);
+			store.commandRuns.set(1, {
+				id: 1,
+				agent: "worker",
+				task: "original task",
+				status: "done",
+				startedAt: Date.now() - 5000,
+				elapsedMs: 5000,
+				toolCalls: 0,
+				lastLine: "done",
+				turnCount: 1,
+				lastActivityAt: Date.now(),
+				deliveryMode: "humanOnly",
+			});
+			store.nextCommandRunId = 2;
+
+			await execute(
+				"call-human-only",
+				{ command: "subagent continue 1 -- keep going" },
+				undefined,
+				undefined,
+				createCtx(),
+			);
+
+			expect(mockRefreshDisplayTaskInBackground).toHaveBeenCalledWith(
+				store,
+				expect.objectContaining({ id: 1, deliveryMode: "humanOnly" }),
+				expect.any(String),
+				expect.anything(),
+				{ recordHumanOnly: true },
+			);
 		});
 
 		it("continues a run with its persisted session file", async () => {

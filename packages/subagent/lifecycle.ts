@@ -132,7 +132,6 @@ export function shutdownSubagentRuns(store: SubagentStore, pi: ExtensionAPI, rea
 	store.recentLaunchTimestamps.clear();
 	store.commandRuns.clear();
 	store.commandWidgetCtx = null;
-	store.pixelWidgetCtx = null;
 	cleanupCommandRunsWidgetTimer();
 }
 

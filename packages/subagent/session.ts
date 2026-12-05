@@ -26,12 +26,6 @@ export function makeToolSessionFile(prefix: string): string {
 	return path.join(sessionDir, `${prefix}-${Date.now()}-${rand}.jsonl`);
 }
 
-export function makeInheritedSessionCopy(sourceSessionFile: string, prefix: string): string {
-	const destination = makeToolSessionFile(prefix);
-	fs.copyFileSync(sourceSessionFile, destination);
-	return destination;
-}
-
 /**
  * Extract text content from a message's content field.
  * Handles both string content and array of TextContent/ImageContent objects.
