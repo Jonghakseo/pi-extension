@@ -167,24 +167,32 @@ export async function deployPackage({ root, slug, run = runCommand, onAuthUrl = 
 		let next = patch + 1;
 		while (versions.includes(`${major}.${minor}.${next}`)) next++;
 		version = `${major}.${minor}.${next}`;
-		await fs.writeFile(
-			packagePath,
-			raw.replace(/("version"\s*:\s*")[^"]+(")/, (_match, prefix, suffix) => `${prefix}${version}${suffix}`),
-		);
-		process.stdout.write(`${pkg.name}: ${pkg.version} → ${version} (patch)\n`);
 	}
-
-	requireSuccess(await invoke("pnpm", ["run", "verify:strict"]), "strict verification");
+	const bumped = raw.replace(/("version"\s*:\s*")[^"]+(")/, (_match, prefix, suffix) => `${prefix}${version}${suffix}`);
 	const publishArgs = ["--filter", pkg.name, "publish", "--access", "public", "--no-git-checks"];
-	const dryRun = await invoke("pnpm", [...publishArgs, "--dry-run"]);
-	requireSuccess(dryRun, "single-package dry-run");
-	if (!(dryRun.stdout + dryRun.stderr).includes(`${pkg.name}@${version}`))
-		throw new Error("Dry-run package/version mismatch.");
-	const exists = await invoke("npm", ["view", `${pkg.name}@${version}`, "version", registryArg, "--prefer-online"], {
-		quiet: true,
-	});
-	if (exists.code === 0 || !/\bE404\b/.test(exists.stderr))
-		throw new Error(`Version ${version} is already published or registry check failed.`);
+	try {
+		if (version !== pkg.version) {
+			await fs.writeFile(packagePath, bumped);
+			process.stdout.write(`${pkg.name}: ${pkg.version} → ${version} (patch)\n`);
+		}
+		requireSuccess(await invoke("pnpm", ["run", "verify:strict"]), "strict verification");
+		const dryRun = await invoke("pnpm", [...publishArgs, "--dry-run"]);
+		requireSuccess(dryRun, "single-package dry-run");
+		if (!(dryRun.stdout + dryRun.stderr).includes(`${pkg.name}@${version}`))
+			throw new Error("Dry-run package/version mismatch.");
+		const exists = await invoke("npm", ["view", `${pkg.name}@${version}`, "version", registryArg, "--prefer-online"], {
+			quiet: true,
+		});
+		if (exists.code === 0 || !/\bE404\b/.test(exists.stderr))
+			throw new Error(`Version ${version} is already published or registry check failed.`);
+	} catch (error) {
+		// Nothing was published yet, so the automatic bump must not stay behind. A file changed in the meantime is left alone.
+		if (version !== pkg.version && (await fs.readFile(packagePath, "utf8")) === bumped) {
+			await fs.writeFile(packagePath, raw);
+			process.stdout.write(`${pkg.name}: restored ${pkg.version}; nothing was published.\n`);
+		}
+		throw error;
+	}
 
 	const publish = await invoke("pnpm", publishArgs, { timeoutMs: AUTH_TIMEOUT_MS, onAuthUrl, tty: true });
 	for (let attempt = 0; attempt < REGISTRY_RETRIES; attempt++) {

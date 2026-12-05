@@ -20,11 +20,13 @@ compatibility: pnpm workspace, npm registry 접근, Node.js와 Python 3, macOS �
 pnpm run deploy <extension-name>  # 모든 packages/<extension-name>에 공통 (예: pnpm run deploy memory-layer)
 ```
 
-`run`을 빼면 pnpm 내장 `deploy` 명령이 실행되어 `ERR_PNPM_NOTHING_TO_DEPLOY`로 실패한다. 긴 작업이므로 bash 도구의 timeout을 최소 1,800초로 설정한다. 별도 `npm login`, `verify:strict`, `publish:<slug>`를 에이전트가 순서대로 호출하지 않는다. `scripts/deploy-package.mjs`가 전부 처리한다.
+`run`을 빼면 pnpm 내장 `deploy` 명령이 실행되어 `ERR_PNPM_NOTHING_TO_DEPLOY`로 실패한다. 긴 작업이므로 bash 도구의 timeout을 최소 1,800초로 설정한다. 별도 `npm login`, `verify:strict`를 에이전트가 순서대로 호출하지 않는다. `scripts/deploy-package.mjs`가 전부 처리한다.
 
 - `npm whoami`가 실패하고 재로그인이 필요한 경우 npm 웹 로그인 URL을 감지해 브라우저를 연다. 사용자에게 로그인 완료 메시지를 요구하지 않는다. 승인이 끝나면 `npm whoami`로 확인한다.
 - 현재 버전이 이미 Registry의 `latest`라면 빈 patch 버전으로 올린다. 로컬 버전이 Registry의 `latest`보다 오래됐거나, 게시된 버전이 `latest`가 아니라면 멈춘다. 수동 minor/major 지정은 명령 실행 전에 한다.
 - `pnpm run verify:strict`를 한 번 실행한다. 실패하면 게시하지 않는다.
+- 게시를 시도하기 전 단계(검증, dry-run, 게시 직전 Registry 확인)에서 실패하면 자동으로 올린 patch 버전을 원래대로 되돌린다. 게시를 시도한 뒤에는 되돌리지 않는다.
+- 루트의 패키지별 `publish:<slug>` 스크립트는 삭제됐다. 새 패키지에 추가하지 않는다.
 - 정확한 패키지 하나의 `pnpm --filter <name> publish --dry-run --access public --no-git-checks`를 검사한 뒤 실제 게시한다. npm publish는 `scripts/deploy-pty.py`의 PTY에서 실행해 npm 웹 OTP 분기를 사용한다. 게시 승인이 필요하면 실제 URL을 자동으로 열고 npm CLI가 기다린다.
 - `npm view <name>@<version> version`으로 Registry 실물을 최대 3분 재조회한다. 게시 프로세스가 실패하더라도 Registry 확인 전에는 같은 버전을 재시도하지 않는다.
 

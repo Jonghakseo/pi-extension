@@ -125,7 +125,9 @@ Interactive/runtime-heavy extension entrypoints remain validated by the normal t
 pnpm run deploy <extension-name>   # packages/<extension-name>, e.g. pnpm run deploy memory-layer
 ```
 
-The runner (Node.js and Python 3) opens npm's browser login or publish approval when needed, then runs `verify:strict`, a single-package dry-run, publish under a PTY, and Registry verification. If the local version is already published as `latest`, it bumps the patch version automatically. Set minor/major versions in the package manifest before running it. It does not commit or push.
+The runner (Node.js and Python 3) opens npm's browser login or publish approval when needed, then runs `verify:strict`, a single-package dry-run, publish under a PTY, and Registry verification. If the local version is already published as `latest`, it bumps the patch version automatically. If verification, the dry-run, or the pre-publish Registry check fails, it restores the version it bumped. Interrupting the runner (Ctrl+C) does not restore it. Set minor/major versions in the package manifest before running it. It does not commit or push.
+
+`pnpm run deploy` is the standard way to publish one package, and a new package needs no root script for it. The per-package `publish:<slug>` root scripts were removed: they ran `verify:strict` and `pnpm publish` without the patch bump, single-package dry-run, or Registry verification.
 
 ## Install from npm
 
