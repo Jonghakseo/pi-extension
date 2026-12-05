@@ -24,7 +24,7 @@ Standalone pi extensions managed in one repository and published as separate npm
 packages/
   ask-user-question/
   auto-name/
-  bash-async/
+  bash-async/            (deprecated, use enhanced-bash)
   cc-system-prompt/
   claude-hooks-bridge/
   claude-mcp-bridge/     (deprecated, use pi's built-in MCP)
@@ -134,7 +134,6 @@ The runner (Node.js and Python 3) opens npm's browser login or publish approval 
 ```bash
 pi install npm:@ryan_nookpi/pi-extension-ask-user-question
 pi install npm:@ryan_nookpi/pi-extension-auto-name
-pi install npm:@ryan_nookpi/pi-extension-bash-async
 pi install npm:@ryan_nookpi/pi-extension-cc-system-prompt
 pi install npm:@ryan_nookpi/pi-extension-claude-hooks-bridge
 pi install npm:@ryan_nookpi/pi-extension-claude-spinner

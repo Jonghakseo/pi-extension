@@ -8,7 +8,7 @@ This is a separate package. It does not replace `subagent`.
 
 ## Requirements
 
-Pi 1.1.0 or later, with credentials for the evaluation and execution models. Workers use the installed Pi CLI and normally discover the same user and project extensions as the parent. Install `bash-async` separately if workers should use it.
+Pi 1.1.0 or later, with credentials for the evaluation and execution models. Workers use the installed Pi CLI and normally discover the same user and project extensions as the parent. Install a background-job extension separately if workers should use one: `enhanced-bash`, or the deprecated `bash-async`.
 
 > This extension is not a sandbox. Workers share the working directory, inherit credentials and tools, and may modify files concurrently. `readonly` is an instruction, not an enforced permission boundary. Assign non-overlapping write scopes when possible.
 

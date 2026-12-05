@@ -1,5 +1,8 @@
 # bash-async
 
+> **⚠️ Deprecated.** This package receives no new features. Use [`@ryan_nookpi/pi-extension-enhanced-bash`](https://github.com/Jonghakseo/pi-extension/tree/main/packages/enhanced-bash) instead. It does not register `bash_async`: it replaces `bash`, and `runInBackground: true` starts a background job. Do not load both.
+> Run `pi remove npm:@ryan_nookpi/pi-extension-bash-async`, then `pi install npm:@ryan_nookpi/pi-extension-enhanced-bash`.
+
 ![bash-async: Runs long shell commands in the background and reports when they finish.](./cover.svg)
 
 Bounded background shell jobs for finite, non-interactive commands in [pi](https://github.com/earendil-works/pi).
