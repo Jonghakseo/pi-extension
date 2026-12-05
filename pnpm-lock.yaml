@@ -291,6 +291,10 @@ importers:
 
   packages/skill-hairline: {}
 
+  packages/skill-rigorous-engineering-en: {}
+
+  packages/skill-rigorous-engineering-ko: {}
+
   packages/skill-skill-creator: {}
 
   packages/skill-tmux-terminal: {}

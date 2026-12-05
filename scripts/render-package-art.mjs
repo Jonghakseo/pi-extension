@@ -481,6 +481,33 @@ const check = (x, yf, z) => [
 	[x + 0.6, yf, z + 0.25],
 ];
 
+// The Korean and English editions of rigorous-engineering are one package in two languages, so they share a scene.
+const rigorousEngineering = {
+	kind: "skill",
+	desc: "Principles and playbooks for bug fixes, refactors, performance, design, and blast radius.",
+	draw(s) {
+		s.plate(0, 0, 13, 10);
+		windowPanel(s, 1, 1.6, 0.15, 7.4, 5.8, {
+			content(yf) {
+				s.line([1.5, yf, 4.6], [5.2, yf, 4.6], "hi");
+				const widths = [4.8, 3.6, 4.2, 3.0, 4.0];
+				[3.8, 3.0, 2.2, 1.4, 0.6].forEach((z, i) => {
+					s.poly(rectXZ(1.5, 2.0, yf, z - 0.25, z + 0.25), "", { fill: false });
+					s.line([2.5, yf, z], [2.5 + widths[i], yf, z], "");
+					s.anim(`rc${i}`, () => s.path(check(1.45, yf, z + 0.05), "hi"), { draw: true });
+				});
+			},
+		});
+		for (let i = 0; i < 6; i++) {
+			s.anim(`rs${i}`, () => s.box(9.4, 4.6, i * 0.48, 2.6, 2.6, 0.34, "sil"));
+		}
+		s.arrow([9.4, 5.9, 1.6], [8.55, 2.2, 3.0], "dash march");
+	},
+	motion: (m) =>
+		[0, 1, 2, 3, 4].map((i) => m.drawIn(`rc${i}`, 6, 6 + i * 13, 14 + i * 13)).join("") +
+		m.chase("rs", 6, 3.6, { lift: [0, 0, 0.18] }),
+};
+
 // ---------- scenes ----------
 const SCENES = {
 	"ask-user-question": {
@@ -1627,6 +1654,8 @@ const SCENES = {
 		},
 		motion: (m) => m.slots("hf", 6, 3),
 	},
+	"rigorous-engineering-en": rigorousEngineering,
+	"rigorous-engineering-ko": rigorousEngineering,
 	"skill-creator": {
 		kind: "skill",
 		desc: "Creates, edits, and validates Agent Skills: triggers, SKILL.md, references.",

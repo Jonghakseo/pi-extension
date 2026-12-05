@@ -1,0 +1,45 @@
+{
+	"name": "@ryan_nookpi/pi-skill-rigorous-engineering-en",
+	"version": "0.1.0",
+	"description": "Pi skills for rigorous code work, English edition: 24 engineering principles plus playbooks for bug fixes, refactors, performance, design, and blast radius. Adapted from pstack.",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/Jonghakseo/pi-extension.git",
+		"directory": "packages/skill-rigorous-engineering-en"
+	},
+	"bugs": {
+		"url": "https://github.com/Jonghakseo/pi-extension/issues"
+	},
+	"homepage": "https://github.com/Jonghakseo/pi-extension/tree/main/packages/skill-rigorous-engineering-en#readme",
+	"type": "module",
+	"keywords": [
+		"pi-package",
+		"pi-skill",
+		"engineering",
+		"principles",
+		"debugging",
+		"refactoring",
+		"performance",
+		"pstack"
+	],
+	"files": [
+		"skills/",
+		"README.md",
+		"LICENSE",
+		"LICENSE-pstack"
+	],
+	"pi": {
+		"skills": [
+			"./skills/engineering-principles",
+			"./skills/bug-fix",
+			"./skills/refactor",
+			"./skills/perf",
+			"./skills/architect",
+			"./skills/blast-radius"
+		]
+	},
+	"publishConfig": {
+		"access": "public"
+	}
+}
