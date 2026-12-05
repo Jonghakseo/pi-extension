@@ -103,6 +103,9 @@ describe("common package deploy", () => {
 		);
 		expect(npm.published).toBeUndefined();
 		expect(npm.events).toEqual(["strict"]);
+		expect(await fs.readFile(path.join(root, "packages", "example", "package.json"), "utf8")).toBe(
+			`${JSON.stringify({ name, version: "1.2.3" })}\n`,
+		);
 	});
 
 	it("does not publish when the single-package dry-run fails", async () => {
@@ -113,6 +116,55 @@ describe("common package deploy", () => {
 		);
 		expect(npm.published).toBeUndefined();
 		expect(npm.events).toEqual(["strict", "dry-run"]);
+		expect(JSON.parse(await fs.readFile(path.join(root, "packages", "example", "package.json"), "utf8")).version).toBe(
+			"1.2.3",
+		);
+	});
+
+	it("restores the version when the pre-publish registry check finds it already published", async () => {
+		const root = await fixture();
+		const npm = registry(root);
+		const run: typeof npm.run = async (command, args, options) =>
+			command === "npm" && args[0] === "view" && args[2] === "version"
+				? { code: 0, stdout: "1.2.4\n", stderr: "" }
+				: npm.run(command, args, options);
+		await expect(deployPackage({ root, slug: "example", run, wait: async () => {} })).rejects.toThrow(
+			"already published",
+		);
+		expect(npm.published).toBeUndefined();
+		expect(npm.events).toEqual(["strict", "dry-run"]);
+		expect(JSON.parse(await fs.readFile(path.join(root, "packages", "example", "package.json"), "utf8")).version).toBe(
+			"1.2.3",
+		);
+	});
+
+	it("leaves package.json alone when it was rewritten during a failed verification", async () => {
+		const root = await fixture();
+		const npm = registry(root, { strictPasses: false });
+		const packagePath = path.join(root, "packages", "example", "package.json");
+		const rewritten = `${JSON.stringify({ name, version: "2.0.0" })}\n`;
+		const run: typeof npm.run = async (command, args, options) => {
+			if (command === "pnpm" && args.join(" ") === "run verify:strict") await fs.writeFile(packagePath, rewritten);
+			return npm.run(command, args, options);
+		};
+		await expect(deployPackage({ root, slug: "example", run, wait: async () => {} })).rejects.toThrow(
+			"strict verification failed",
+		);
+		expect(npm.published).toBeUndefined();
+		expect(await fs.readFile(packagePath, "utf8")).toBe(rewritten);
+	});
+
+	it("keeps the bumped version when the publish itself was attempted", async () => {
+		const root = await fixture();
+		const npm = registry(root);
+		const run: typeof npm.run = async (command, args, options) => {
+			const result = await npm.run(command, args, options);
+			return options.tty ? { ...result, code: 1 } : result;
+		};
+		await expect(deployPackage({ root, slug: "example", run, wait: async () => {} })).resolves.toBe("1.2.4");
+		expect(JSON.parse(await fs.readFile(path.join(root, "packages", "example", "package.json"), "utf8")).version).toBe(
+			"1.2.4",
+		);
 	});
 
 	it("refuses to downgrade the registry latest tag or accept an invalid slug", async () => {
