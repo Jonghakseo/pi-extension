@@ -58,6 +58,8 @@ describe("subagent hang detection with persisted session fallback", () => {
 			sessionFile,
 			`${JSON.stringify({
 				type: "message",
+				id: "entry-1",
+				parentId: null,
 				timestamp: Date.now(),
 				message: {
 					role: "assistant",
@@ -65,7 +67,7 @@ describe("subagent hang detection with persisted session fallback", () => {
 					timestamp: Date.now(),
 					content: [{ type: "text", text: "Old done" }],
 				},
-			})}\n${JSON.stringify({ type: "subagent_done", timestamp: Date.now(), exitCode: 0, stopReason: "stop", runtime: "pi" })}\n`,
+			})}\n${JSON.stringify({ type: "subagent_done", id: "subagent-done-1", parentId: "entry-1", timestamp: Date.now(), exitCode: 0, stopReason: "stop", runtime: "pi" })}\n`,
 			"utf8",
 		);
 
@@ -94,6 +96,8 @@ describe("subagent hang detection with persisted session fallback", () => {
 			sessionFile,
 			`${JSON.stringify({
 				type: "message",
+				id: "entry-1",
+				parentId: null,
 				timestamp: Date.now(),
 				message: { role: "assistant", stopReason, content: [], errorMessage: "Connection error." },
 			})}\n`,
@@ -104,7 +108,10 @@ describe("subagent hang detection with persisted session fallback", () => {
 		const pi = { sendMessage: vi.fn() } as any;
 		checkForHungRuns(store, pi);
 		expect(run.status).toBe("running");
-		fs.appendFileSync(sessionFile, `${JSON.stringify({ type: "subagent_done", exitCode: 1, stopReason })}\n`);
+		fs.appendFileSync(
+			sessionFile,
+			`${JSON.stringify({ type: "subagent_done", id: "subagent-done-1", parentId: "entry-1", exitCode: 1, stopReason })}\n`,
+		);
 		checkForHungRuns(store, pi);
 		expect(run.status).toBe("error");
 	});
@@ -116,6 +123,8 @@ describe("subagent hang detection with persisted session fallback", () => {
 			sessionFile,
 			`${JSON.stringify({
 				type: "message",
+				id: "entry-1",
+				parentId: null,
 				timestamp: Date.now(),
 				message: {
 					role: "assistant",

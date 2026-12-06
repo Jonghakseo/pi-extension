@@ -271,6 +271,8 @@ describe("commands retry persisted-session offset refresh", () => {
 					firstCallConfig.sessionFile,
 					`${JSON.stringify({
 						type: "message",
+						id: "entry-1",
+						parentId: null,
 						timestamp: Date.now(),
 						message: {
 							role: "assistant",
@@ -278,7 +280,7 @@ describe("commands retry persisted-session offset refresh", () => {
 							timestamp: Date.now(),
 							content: [{ type: "text", text: "attempt 1 output" }],
 						},
-					})}\n${JSON.stringify({ type: "subagent_done", timestamp: Date.now(), exitCode: 0, stopReason: "stop", runtime: "pi" })}\n`,
+					})}\n${JSON.stringify({ type: "subagent_done", id: "subagent-done-1", parentId: "entry-1", timestamp: Date.now(), exitCode: 0, stopReason: "stop", runtime: "pi" })}\n`,
 					"utf8",
 				);
 				return makeResult({ exitCode: 1, messages: [], stderr: "network timeout" });

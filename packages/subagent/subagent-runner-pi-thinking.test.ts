@@ -541,6 +541,8 @@ describe("runSingleAgent pi terminal message fallback", () => {
 			sessionFile,
 			`${JSON.stringify({
 				type: "message",
+				id: "entry-1",
+				parentId: null,
 				timestamp: Date.now(),
 				message: {
 					role: "assistant",
@@ -548,7 +550,7 @@ describe("runSingleAgent pi terminal message fallback", () => {
 					timestamp: Date.now(),
 					content: [{ type: "text", text: "old answer" }],
 				},
-			})}\n${JSON.stringify({ type: "subagent_done", timestamp: Date.now(), exitCode: 0, stopReason: "stop", runtime: "pi" })}\n`,
+			})}\n${JSON.stringify({ type: "subagent_done", id: "subagent-done-1", parentId: "entry-1", timestamp: Date.now(), exitCode: 0, stopReason: "stop", runtime: "pi" })}\n`,
 			"utf8",
 		);
 		const baseOffset = fs.statSync(sessionFile).size;
