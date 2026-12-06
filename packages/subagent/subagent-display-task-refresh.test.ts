@@ -54,12 +54,20 @@ function registry() {
 }
 
 const context = () => ({ model: {} as never, modelRegistry: registry() });
-const history = () => (fs.existsSync(sessionFile) ? fs.readFileSync(sessionFile, "utf8") : "");
+// The origin session as Pi left it: the label is only written into a session file Pi has already created.
+const SEED = `${JSON.stringify({ type: "session", version: 3, id: "session-1" })}\n${JSON.stringify({
+	type: "message",
+	id: "entry-1",
+	parentId: null,
+	message: { role: "user", content: "hi" },
+})}\n`;
+const history = () => fs.readFileSync(sessionFile, "utf8").slice(SEED.length);
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-display-task-"));
 	sessionFile = path.join(dir, "session.jsonl");
+	fs.writeFileSync(sessionFile, SEED);
 	summarize.mockResolvedValue("Fix login bug");
 });
 
@@ -75,6 +83,7 @@ describe("refreshDisplayTaskInBackground", () => {
 		expect(run.displayTask).toBe("Fix login bug");
 		const entry = JSON.parse(history().trim());
 		expect(entry.customType).toBe("subagent-display-task");
+		expect(entry.parentId).toBe("entry-1");
 		expect(entry.data).toMatchObject({ runId: 7, task: RAW_TASK, displayTask: "Fix login bug", startedAt: 1_000 });
 	});
 
