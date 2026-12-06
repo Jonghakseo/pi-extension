@@ -8,6 +8,10 @@ const roots: string[] = [];
 const name = "@ryan_nookpi/pi-extension-example";
 const missing = { code: 1, stdout: "", stderr: "npm error code E404" };
 
+/** Never lets a test reach the real browser opener or the real retry delay, which are deployPackage's defaults. */
+const deploy = (options: Parameters<typeof deployPackage>[0]) =>
+	deployPackage({ onAuthUrl: () => {}, wait: async () => {}, ...options });
+
 async function fixture(version = "1.2.3") {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-deploy-test-"));
 	roots.push(root);
@@ -79,7 +83,7 @@ describe("common package deploy", () => {
 		const root = await fixture();
 		const npm = registry(root, { signedIn: false });
 		const opened: string[] = [];
-		const version = await deployPackage({
+		const version = await deploy({
 			root,
 			slug: "example",
 			run: npm.run,
@@ -98,7 +102,7 @@ describe("common package deploy", () => {
 	it("does not publish when strict verification fails", async () => {
 		const root = await fixture();
 		const npm = registry(root, { strictPasses: false });
-		await expect(deployPackage({ root, slug: "example", run: npm.run, wait: async () => {} })).rejects.toThrow(
+		await expect(deploy({ root, slug: "example", run: npm.run, wait: async () => {} })).rejects.toThrow(
 			"strict verification failed",
 		);
 		expect(npm.published).toBeUndefined();
@@ -111,7 +115,7 @@ describe("common package deploy", () => {
 	it("does not publish when the single-package dry-run fails", async () => {
 		const root = await fixture();
 		const npm = registry(root, { dryRunPasses: false });
-		await expect(deployPackage({ root, slug: "example", run: npm.run, wait: async () => {} })).rejects.toThrow(
+		await expect(deploy({ root, slug: "example", run: npm.run, wait: async () => {} })).rejects.toThrow(
 			"single-package dry-run failed",
 		);
 		expect(npm.published).toBeUndefined();
@@ -128,9 +132,7 @@ describe("common package deploy", () => {
 			command === "npm" && args[0] === "view" && args[2] === "version"
 				? { code: 0, stdout: "1.2.4\n", stderr: "" }
 				: npm.run(command, args, options);
-		await expect(deployPackage({ root, slug: "example", run, wait: async () => {} })).rejects.toThrow(
-			"already published",
-		);
+		await expect(deploy({ root, slug: "example", run, wait: async () => {} })).rejects.toThrow("already published");
 		expect(npm.published).toBeUndefined();
 		expect(npm.events).toEqual(["strict", "dry-run"]);
 		expect(JSON.parse(await fs.readFile(path.join(root, "packages", "example", "package.json"), "utf8")).version).toBe(
@@ -147,7 +149,7 @@ describe("common package deploy", () => {
 			if (command === "pnpm" && args.join(" ") === "run verify:strict") await fs.writeFile(packagePath, rewritten);
 			return npm.run(command, args, options);
 		};
-		await expect(deployPackage({ root, slug: "example", run, wait: async () => {} })).rejects.toThrow(
+		await expect(deploy({ root, slug: "example", run, wait: async () => {} })).rejects.toThrow(
 			"strict verification failed",
 		);
 		expect(npm.published).toBeUndefined();
@@ -161,7 +163,7 @@ describe("common package deploy", () => {
 			const result = await npm.run(command, args, options);
 			return options.tty ? { ...result, code: 1 } : result;
 		};
-		await expect(deployPackage({ root, slug: "example", run, wait: async () => {} })).resolves.toBe("1.2.4");
+		await expect(deploy({ root, slug: "example", run, wait: async () => {} })).resolves.toBe("1.2.4");
 		expect(JSON.parse(await fs.readFile(path.join(root, "packages", "example", "package.json"), "utf8")).version).toBe(
 			"1.2.4",
 		);
@@ -170,8 +172,8 @@ describe("common package deploy", () => {
 	it("refuses to downgrade the registry latest tag or accept an invalid slug", async () => {
 		const root = await fixture("1.2.2");
 		const npm = registry(root);
-		await expect(deployPackage({ root, slug: "example", run: npm.run })).rejects.toThrow("older than npm latest");
-		await expect(deployPackage({ root, slug: "../example", run: npm.run })).rejects.toThrow("Specify one package slug");
+		await expect(deploy({ root, slug: "example", run: npm.run })).rejects.toThrow("older than npm latest");
+		await expect(deploy({ root, slug: "../example", run: npm.run })).rejects.toThrow("Specify one package slug");
 		expect(npm.published).toBeUndefined();
 		expect(JSON.parse(await fs.readFile(path.join(root, "packages", "example", "package.json"), "utf8")).version).toBe(
 			"1.2.2",
