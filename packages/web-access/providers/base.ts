@@ -102,6 +102,15 @@ const BAD_KEY_PHRASES = [
 	"your api key is valid",
 ];
 
+function isJson(body: string): boolean {
+	try {
+		JSON.parse(body);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Seconds from a `retry-after` header: delta seconds or an HTTP date. */
 export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | undefined {
 	if (value == null) return undefined;
@@ -131,11 +140,18 @@ export function classifyHttp(
 	if ((status === 401 || status === 403) && has(QUOTA_WORDS)) {
 		return new ProviderError("quota_exhausted", msg(`HTTP ${status}`), { charged: false });
 	}
+	if (status === 403 && !isJson(body)) {
+		// Not in freescraperapi: an API refuses a key in JSON, so a non-JSON 403 (empty, or an
+		// HTML page such as a Cloudflare challenge) comes from a proxy or bot check in between.
+		return new ProviderError("transient", msg("HTTP 403"), { retryAfterS });
+	}
 	if (status === 401 || status === 403 || ((status === 400 || status === 422) && has(BAD_KEY_PHRASES))) {
 		return new ProviderError("auth", msg(`HTTP ${status}`), { charged: false });
 	}
-	if (status === 402 || (status === 429 && has(QUOTA_WORDS))) {
-		return new ProviderError("quota_exhausted", msg(`HTTP ${status}`), { charged: false });
+	if (status === 402) return new ProviderError("quota_exhausted", msg("HTTP 402"), { charged: false });
+	if (status === 429 && has(QUOTA_WORDS)) {
+		// Some quotas are per minute; a retry-after beats waiting for the month's reset.
+		return new ProviderError("quota_exhausted", msg("HTTP 429"), { retryAfterS, charged: false });
 	}
 	if (status === 429) return new ProviderError("rate_limited", msg("HTTP 429"), { retryAfterS, charged: false });
 	if (status === 404 || status === 410) return new ProviderError("not_found", msg(`HTTP ${status}`));

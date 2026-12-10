@@ -108,6 +108,7 @@ function stubFetch(handlers: { codex?: Handler; exa?: Handler }) {
 let dir: string;
 let statePath: string;
 const originalKey = process.env.EXA_API_KEY;
+const originalHome = process.env.HOME;
 
 function cooldowns(): Record<string, { until: string; kind: string; reason: string; credential?: string | null }> {
 	try {
@@ -132,6 +133,7 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	setConfigPathForTests(null);
+	process.env.HOME = originalHome;
 	if (originalKey === undefined) delete process.env.EXA_API_KEY;
 	else process.env.EXA_API_KEY = originalKey;
 	rmSync(dir, { recursive: true, force: true });
@@ -288,20 +290,22 @@ describe("web_search failover", () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
 		const sentTokens: string[] = [];
+		let rotated = false;
 		const calls = stubFetch({
 			codex: (init) => {
 				sentTokens.push(new Headers(init?.headers).get("authorization") ?? "");
+				// The login is renewed while the request is in flight.
+				rotated = true;
 				return new Response("bad token", { status: 401 });
 			},
 			exa: () => exaAnswer(),
 		});
 		const ctx = codexCtx();
-		let lookups = 0;
-		// The first search sees "old" until its request has gone out; every later lookup sees "new".
-		ctx.modelRegistry.getApiKeyAndHeaders = async () => {
-			lookups++;
-			return { ok: true, apiKey: lookups <= 2 ? "old" : "new", headers: {} };
-		};
+		ctx.modelRegistry.getApiKeyAndHeaders = async () => ({
+			ok: true,
+			apiKey: rotated ? "new" : "old",
+			headers: {},
+		});
 		const tool = webSearchTool();
 
 		await tool.execute("1", { query: "q" }, undefined, undefined, ctx);
@@ -327,6 +331,45 @@ describe("web_search failover", () => {
 		expect(outcomes(result)).toEqual(["openai:transient", "exa:ok"]);
 		expect(calls.codex).toBe(2);
 		expect(cooldowns()).toEqual({});
+	});
+
+	it("does not take a 403 challenge page in front of keyed Exa for a rejected key", async () => {
+		// Fresh modules under a temp HOME, so the Exa usage counter is not the real ~/.pi one.
+		process.env.HOME = dir;
+		process.env.EXA_API_KEY = "exa-key";
+		vi.resetModules();
+		const config = await import("./config.js");
+		config.setConfigPathForTests(join(dir, "web-search.json"));
+		const { registerWebSearchTool: register } = await import("./web-search-tool.js");
+		let tool: Tool | undefined;
+		register({
+			registerTool: (registered: Tool) => {
+				tool = registered;
+			},
+			appendEntry: () => {},
+			sendMessage: () => {},
+			on: () => {},
+		} as unknown as ExtensionAPI);
+		const urls: string[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: unknown) => {
+				urls.push(String(input));
+				return new Response("<html><body>Just a moment...</body></html>", { status: 403 });
+			}),
+		);
+
+		try {
+			const first = await tool?.execute("1", { query: "q" }, undefined, undefined, otherCtx);
+			await tool?.execute("2", { query: "q" }, undefined, undefined, otherCtx);
+
+			expect(first && outcomes(first)).toEqual(["exa:transient"]);
+			expect(urls).toHaveLength(2);
+			expect(urls.every((url) => url.startsWith("https://api.exa.ai/"))).toBe(true);
+			expect(cooldowns()).toEqual({});
+		} finally {
+			config.setConfigPathForTests(null);
+		}
 	});
 
 	it("waits out a Codex usage limit until the reset it reports", async () => {

@@ -15,14 +15,16 @@ import { RouteError, type RouteStep, runRoute } from "./routing/run.js";
 describe("classifyHttp", () => {
 	it.each([
 		[401, "Invalid API key", "auth"],
-		[403, "Forbidden", "auth"],
+		[403, '{"error":"forbidden"}', "auth"],
+		[403, "<html><body>Just a moment...</body></html>", "transient"],
+		[403, "", "transient"],
 		[403, "You have run out of credits", "quota_exhausted"],
 		[400, '{"error":"API key not valid. Please pass a valid API key."}', "auth"],
 		[402, "Payment required", "quota_exhausted"],
 		[429, "Too many requests", "rate_limited"],
 		[429, "You exceeded your current quota", "quota_exhausted"],
 		[429, "You have exceeded your rate limit", "rate_limited"],
-		[403, "insufficient permissions", "auth"],
+		[403, '{"message":"insufficient permissions"}', "auth"],
 		[404, "Not found", "not_found"],
 		[410, "Gone", "not_found"],
 		[400, "query must not be empty", "invalid"],
@@ -192,6 +194,20 @@ describe("runRoute", () => {
 		const cooldown = store.get("a", now);
 		expect(cooldown?.kind).toBe("quota_exhausted");
 		expect(cooldown?.until).toBeLessThanOrEqual(now + 60 * 60 * 1000);
+	});
+
+	it("waits for retry-after when a keyed provider's per-minute quota runs out", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+		const now = Date.now();
+		const keyed: RouteStep<string> = {
+			...failing("a", new HttpStatusError("A 429", 429, "Quota exceeded per minute", "10")),
+			credential: async () => "key-a",
+		};
+
+		await runRoute([keyed, answering("b", "B")], { store });
+
+		expect(store.get("a", now)).toMatchObject({ kind: "quota_exhausted", until: now + 10_000 });
 	});
 
 	it("names every cooling provider when all are skipped", async () => {
