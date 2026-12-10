@@ -211,3 +211,32 @@ export function credentialFingerprint(secret: string | null | undefined): string
 	if (!secret) return undefined;
 	return createHash("sha256").update(secret).digest("hex").slice(0, 16);
 }
+
+// The credential a request actually went out with, keyed by the error (or result) it produced.
+// Looking it up again after the fact can see a key or token that changed in between.
+const sentCredentials = new WeakMap<object, string | null>();
+
+/** Remember which credential (by fingerprint; null for none) produced `target`. Returns `target`. */
+export function markSentCredential<T>(target: T, secret: string | null | undefined): T {
+	if (target && typeof target === "object") sentCredentials.set(target, credentialFingerprint(secret) ?? null);
+	return target;
+}
+
+/** Carry the sent credential from one object (a result, the original error) to another. */
+export function inheritSentCredential<T>(from: unknown, to: T): T {
+	const sent = sentCredentialOf(from);
+	if (sent !== undefined && to && typeof to === "object") sentCredentials.set(to, sent);
+	return to;
+}
+
+/**
+ * Fingerprint of the credential that `err` (or an error in its `cause` chain) was sent with:
+ * null when it went out without one, undefined when the adapter did not say.
+ */
+export function sentCredentialOf(err: unknown): string | null | undefined {
+	for (let current = err, depth = 0; current && typeof current === "object" && depth < 5; depth++) {
+		if (sentCredentials.has(current)) return sentCredentials.get(current);
+		current = (current as { cause?: unknown }).cause;
+	}
+	return undefined;
+}

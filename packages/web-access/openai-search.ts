@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { activityMonitor } from "./activity.js";
 import { loadConfigSection } from "./config.js";
-import { HttpStatusError } from "./providers/base.js";
+import { HttpStatusError, markSentCredential } from "./providers/base.js";
 import type { SearchOptions, SearchResponse, SearchResult } from "./search-types.js";
 
 /**
@@ -446,10 +446,10 @@ async function runOpenAISearch(query: string, options: SearchOptions, auth: Open
 		const redacted = redact(message, auth.apiKey);
 		if (options.signal?.aborted) activityMonitor.logComplete(activityId, 0);
 		else activityMonitor.logError(activityId, redacted);
-		if (redacted === message) throw err;
+		if (redacted === message) throw markSentCredential(err, auth.apiKey);
 		const redactedError = new Error(redacted);
 		if (err instanceof Error) redactedError.name = err.name;
-		throw redactedError;
+		throw markSentCredential(redactedError, auth.apiKey);
 	}
 }
 
@@ -462,6 +462,6 @@ export async function searchWithOpenAI(
 	ctx?: OpenAISearchContext,
 ): Promise<SearchResponse> {
 	const auth = await resolveOpenAIAuth(ctx);
-	if (!auth) throw new Error(OPENAI_LOGIN_REQUIRED_MESSAGE);
+	if (!auth) throw markSentCredential(new Error(OPENAI_LOGIN_REQUIRED_MESSAGE), null);
 	return runOpenAISearch(query, options, auth);
 }

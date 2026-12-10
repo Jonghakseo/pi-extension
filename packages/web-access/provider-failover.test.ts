@@ -334,6 +334,27 @@ describe("web_search failover", () => {
 		expect(outcomes(second)).toEqual(["openai:auth", "exa:ok"]);
 	});
 
+	it("does not cool down a login that came back after a request sent without one", async () => {
+		// The TLA+ counterexample (tla/README.md): nothing was sent, then the same login returns.
+		let loggedIn = false;
+		const calls = stubFetch({ codex: () => codexAnswer(), exa: () => exaAnswer() });
+		const ctx = codexCtx();
+		ctx.modelRegistry.getApiKeyAndHeaders = async () => {
+			const answer = loggedIn ? { ok: true, apiKey: TOKEN, headers: {} } : { ok: false, apiKey: "", headers: {} };
+			loggedIn = true;
+			return answer;
+		};
+		const tool = webSearchTool();
+
+		const first = await tool.execute("1", { query: "q" }, undefined, undefined, ctx);
+		const second = await tool.execute("2", { query: "q" }, undefined, undefined, ctx);
+
+		expect(outcomes(first)).toEqual(["openai:auth", "exa:ok"]);
+		expect(cooldowns()).toEqual({});
+		expect(outcomes(second)).toEqual(["openai:ok"]);
+		expect(calls.codex).toBe(1);
+	});
+
 	it("does not take a Codex 403 challenge page for a rejected login", async () => {
 		const calls = stubFetch({
 			codex: () => new Response("<html><body>Just a moment...</body></html>", { status: 403 }),

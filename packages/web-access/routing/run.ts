@@ -14,6 +14,7 @@ import {
 	type ProviderError,
 	type ProviderSpec,
 	type QuotaReset,
+	sentCredentialOf,
 	toProviderError,
 } from "../providers/base.js";
 import { type Cooldown, type CooldownStore, createFileCooldownStore } from "./cooldowns.js";
@@ -196,8 +197,6 @@ export async function runRoute<T>(
 			timeoutMs = Math.min(timeoutMs ?? Number.POSITIVE_INFINITY, Math.floor(left));
 		}
 
-		// The credential this request goes out with; a cooldown must name it, not one set up later.
-		const credential = await currentCredential(step);
 		const t0 = performance.now();
 		let value: T;
 		try {
@@ -212,6 +211,10 @@ export async function runRoute<T>(
 			const error = toProviderError(err);
 			attempts.push({ provider: spec.id, outcome: error.kind, ms, detail: shortText(error.message) });
 			problems.push({ spec, error });
+			// A cooldown names the credential the request went out with. Adapters report it; looking
+			// it up now is only a fallback, since a key or token may have changed during the call.
+			const sent = sentCredentialOf(err);
+			const credential = sent !== undefined ? (sent ?? undefined) : await currentCredential(step);
 			const next = cooldownFor(spec, error, credential, Date.now());
 			if (next) {
 				try {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { activityMonitor } from "./activity.js";
 import { loadConfigSection, normalizeApiKey } from "./config.js";
 import type { ExtractedContent } from "./extract.js";
-import { HttpStatusError } from "./providers/base.js";
+import { HttpStatusError, markSentCredential } from "./providers/base.js";
 import type { SearchOptions, SearchResponse } from "./search-types.js";
 
 const EXA_ANSWER_URL = "https://api.exa.ai/answer";
@@ -443,8 +443,18 @@ export function hasExaApiKey(): boolean {
 	return !!getExaApiKey();
 }
 
+/** Failures and the exhausted marker remember which key (or none) the request used. */
 export async function searchWithExa(query: string, options: ExaSearchOptions = {}): Promise<ExaSearchResult> {
 	const apiKey = getExaApiKey();
+	try {
+		const result = await runExaSearch(apiKey, query, options);
+		return result && "exhausted" in result ? markSentCredential(result, apiKey) : result;
+	} catch (err) {
+		throw markSentCredential(err, apiKey);
+	}
+}
+
+async function runExaSearch(apiKey: string | null, query: string, options: ExaSearchOptions): Promise<ExaSearchResult> {
 	if (!apiKey) {
 		return searchWithExaMcp(query, options);
 	}

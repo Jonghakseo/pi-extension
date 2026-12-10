@@ -1,5 +1,5 @@
 import { getExaApiKey, hasExaApiKey, searchWithExa } from "../exa.js";
-import { credentialFingerprint, ProviderError, type ProviderSpec } from "./base.js";
+import { credentialFingerprint, inheritSentCredential, ProviderError, type ProviderSpec } from "./base.js";
 import type { SearchAdapter } from "./search-adapter.js";
 
 export const exaSpec: ProviderSpec = {
@@ -21,11 +21,14 @@ export const exaSearchAdapter: SearchAdapter = {
 	async search(query, options) {
 		const result = await searchWithExa(query, options);
 		if (result && "exhausted" in result) {
-			throw new ProviderError(
-				"quota_exhausted",
-				"Exa monthly free tier exhausted (1,000 requests). Resets next month.\n" +
-					"  Upgrade at exa.ai/pricing or use Exa MCP without an API key.",
-				{ charged: false },
+			throw inheritSentCredential(
+				result,
+				new ProviderError(
+					"quota_exhausted",
+					"Exa monthly free tier exhausted (1,000 requests). Resets next month.\n" +
+						"  Upgrade at exa.ai/pricing or use Exa MCP without an API key.",
+					{ charged: false },
+				),
 			);
 		}
 		if (result) return result;
