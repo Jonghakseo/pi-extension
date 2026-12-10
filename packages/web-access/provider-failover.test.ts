@@ -193,18 +193,34 @@ describe("web_search failover", () => {
 		expect(calls.codex).toBe(2);
 	});
 
-	it("errors with the reason when every provider is cooling down", async () => {
-		stubFetch({ codex: () => new Response("busy", { status: 429 }) });
+	it("still calls an explicitly chosen provider while it is cooling down", async () => {
+		const calls = stubFetch({ codex: () => new Response("busy", { status: 429 }) });
 		const tool = webSearchTool();
 		await tool.execute("1", { query: "q", provider: "openai" }, undefined, undefined, codexCtx());
 
 		const result = await tool.execute("2", { query: "q", provider: "openai" }, undefined, undefined, codexCtx());
 
+		expect(calls.codex).toBe(2);
 		expect(result.isError).toBe(true);
-		expect(text(result)).toMatch(
-			/OpenAI search skipped: cooling down until .*\(rate limited: OpenAI API error 429: busy\)/,
-		);
-		expect(outcomes(result)).toEqual(["openai:skipped"]);
+		expect(text(result)).toContain("OpenAI API error 429: busy");
+		expect(outcomes(result)).toEqual(["openai:rate_limited"]);
+	});
+
+	it("still calls Exa, the only provider off Codex, while it is cooling down", async () => {
+		let status = 429;
+		const calls = stubFetch({
+			exa: () => (status === 429 ? new Response("busy", { status: 429 }) : exaAnswer()),
+		});
+		const tool = webSearchTool();
+		await tool.execute("1", { query: "q" }, undefined, undefined, otherCtx);
+		expect(cooldowns().exa?.kind).toBe("rate_limited");
+		status = 200;
+
+		const result = await tool.execute("2", { query: "q" }, undefined, undefined, otherCtx);
+
+		expect(calls.exa).toBe(2);
+		expect(result.isError).toBeUndefined();
+		expect(outcomes(result)).toEqual(["exa:ok"]);
 	});
 
 	it("keeps the old combined error when both providers fail", async () => {

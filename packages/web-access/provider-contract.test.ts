@@ -210,24 +210,17 @@ describe("runRoute", () => {
 		expect(store.get("a", now)).toMatchObject({ kind: "quota_exhausted", until: now + 10_000 });
 	});
 
-	it("names every cooling provider when all are skipped", async () => {
+	it("still calls the last provider in the route while it is cooling down", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
 		await runRoute([failing("a", new HttpStatusError("A 429", 429, "")), answering("b", "B")], { store });
-		// A keyed provider: keyless quota errors wait at most an hour instead of the month reset.
-		const keyB = async () => "key-b";
-		await runRoute([{ ...failing("b", new HttpStatusError("B 402", 402, "pay")), credential: keyB }], { store }).catch(
-			() => {},
-		);
+		await runRoute([failing("b", new HttpStatusError("B 429", 429, ""))], { store }).catch(() => {});
+		const seen: string[] = [];
 
-		const error = await runRoute([answering("a", "A"), { ...answering("b", "B"), credential: keyB }], { store }).catch(
-			(err: unknown) => err,
-		);
+		const result = await runRoute([answering("a", "A", seen), answering("b", "B", seen)], { store });
 
-		expect(error).toMatchObject({ reason: "all_skipped" });
-		expect((error as Error).message).toBe(
-			"No provider available: A cooling down until 2026-12-10T12:01:00Z (rate limited: A 429) | " +
-				"B cooling down until 2027-01-01T00:00:00Z (quota exhausted: B 402)",
-		);
+		expect(seen).toEqual(["b"]);
+		expect(result).toMatchObject({ value: "B", spec: { id: "b" } });
+		expect(result.attempts.map((a) => `${a.provider}:${a.outcome}`)).toEqual(["a:skipped", "b:ok"]);
 	});
 });

@@ -6,7 +6,8 @@
  * (https://github.com/Atipico1/freescraperapi, commit 4012b5a), MIT License,
  * Copyright (c) 2026 Seongil Park. Differences: no planner, ledger, health or cache yet;
  * the caller's abort never falls back; an `auth` failure with no credential sent does not
- * cool the provider down (nothing of ours was rejected).
+ * cool the provider down (nothing of ours was rejected); the last provider in a route is
+ * called even while cooling down, so a cooldown never fails a request on its own.
  */
 import {
 	type ErrorKind,
@@ -54,7 +55,7 @@ export interface RouteSuccess<T> {
 	attempts: Attempt[];
 }
 
-export type RouteFailure = "stopped" | "all_failed" | "all_skipped" | "deadline";
+export type RouteFailure = "stopped" | "all_failed" | "deadline";
 
 /** A provider that failed, or one skipped because it was cooling down, in route order. */
 export type RouteProblem = { spec: ProviderSpec; error: ProviderError } | { spec: ProviderSpec; cooldown: Cooldown };
@@ -173,9 +174,12 @@ export async function runRoute<T>(
 	let lastEmpty: { value: T; spec: ProviderSpec } | undefined;
 	let outOfTime = false;
 
-	for (const step of steps) {
+	for (const [index, step] of steps.entries()) {
 		const { spec } = step;
-		const cooldown = await activeCooldown(step, store, Date.now());
+		// The last provider in the route is always called: skipping it would only turn the
+		// request into a failure, while the provider may well answer again.
+		const isLast = index === steps.length - 1;
+		const cooldown = isLast ? undefined : await activeCooldown(step, store, Date.now());
 		if (cooldown) {
 			problems.push({ spec, cooldown });
 			attempts.push({ provider: spec.id, outcome: "skipped", ms: 0, detail: describeCooldown(cooldown) });
@@ -236,14 +240,6 @@ export async function runRoute<T>(
 	if (lastEmpty) return { ...lastEmpty, attempts };
 	if (outOfTime) {
 		throw new RouteError("deadline", ["Deadline reached", ...problems.map(problemText)].join("\n"), attempts, problems);
-	}
-	if (problems.length > 0 && problems.every((problem) => "cooldown" in problem)) {
-		throw new RouteError(
-			"all_skipped",
-			`No provider available: ${problems.map(problemText).join(" | ")}`,
-			attempts,
-			problems,
-		);
 	}
 	let message = "No provider to try";
 	for (const problem of problems) if ("error" in problem) message = problem.error.message;
