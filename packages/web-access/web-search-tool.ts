@@ -11,6 +11,7 @@ import { state } from "./state.js";
 import {
 	generateId,
 	type QueryResultData,
+	type SearchAttempt,
 	type StoredSearchData,
 	storeFetchedContentResult,
 	storeResult,
@@ -27,6 +28,20 @@ const webSearchOutputSchema = Type.Object({
 			answer: Type.String({ description: "Provider answer text, empty when the provider returned only results" }),
 			error: nullableString("Why this query failed, null on success"),
 			provider: Type.Optional(Type.String()),
+			attempts: Type.Optional(
+				Type.Array(
+					Type.Object({
+						provider: Type.String(),
+						outcome: Type.String({
+							description:
+								"ok, empty, skipped (cooling down), aborted, or why it failed: rate_limited, quota_exhausted, auth, transient, uncertain, not_found, invalid",
+						}),
+						ms: Type.Number(),
+						detail: Type.Optional(Type.String()),
+					}),
+					{ description: "Providers tried for this query, in order" },
+				),
+			),
 			results: Type.Array(Type.Object({ title: Type.String(), url: Type.String(), snippet: Type.String() })),
 		}),
 	),
@@ -40,15 +55,27 @@ function searchStructuredContent(
 	return {
 		responseId,
 		fetchId,
-		queries: results.map(({ query, answer, error, provider, results: hits }) => ({
+		queries: results.map(({ query, answer, error, provider, attempts, results: hits }) => ({
 			query,
 			answer,
 			error,
 			...(provider ? { provider } : {}),
+			...(attempts?.length
+				? {
+						attempts: attempts.map(({ provider: id, outcome, ms, detail }) => ({
+							provider: id,
+							outcome,
+							ms,
+							...(detail ? { detail } : {}),
+						})),
+					}
+				: {}),
 			results: hits.map(({ title, url, snippet }) => ({ title, url, snippet })),
 		})),
 	};
 }
+
+const withAttempts = (attempts: SearchAttempt[]) => (attempts.length > 0 ? { attempts } : {});
 
 const isRecencyFilter = (value: unknown): value is "day" | "week" | "month" | "year" =>
 	value === "day" || value === "week" || value === "month" || value === "year";
@@ -101,6 +128,25 @@ function startBackgroundFetch(pi: ExtensionAPI, urls: string[]): string | null {
 			state.pendingFetches.delete(fetchId);
 		});
 	return fetchId;
+}
+
+function formatAttempt({ provider, outcome, ms }: SearchAttempt): string {
+	return outcome === "skipped" ? `${provider} skipped` : `${provider} ${outcome} ${ms}ms`;
+}
+
+/** Display fields for hosts such as Picky: which providers answered and how each query got there. */
+function attemptDetails(results: QueryResultData[]) {
+	const providers = [...new Set(results.flatMap((r) => (r.provider ? [r.provider] : [])))];
+	const attempts = results.flatMap(({ query, attempts: list }) => (list ?? []).map((a) => ({ query, ...a })));
+	const summary = results
+		.filter((r) => r.attempts?.length)
+		.map((r) => (r.attempts ?? []).map(formatAttempt).join(" → "))
+		.join("; ");
+	return {
+		provider: providers.length > 0 ? providers.join(", ") : null,
+		attempts,
+		attemptSummary: summary || null,
+	};
 }
 
 interface SearchReturnOptions {
@@ -172,6 +218,7 @@ function buildSearchReturn(pi: ExtensionAPI, opts: SearchReturnOptions): AgentTo
 			fetchId,
 			fetchUrls: isBackgroundFetch ? opts.urls : undefined,
 			searchId,
+			...attemptDetails(opts.results),
 		},
 	};
 }
@@ -271,6 +318,7 @@ export function registerWebSearchTool(pi: ExtensionAPI): void {
 					details: { phase: "search", progress: i / queryList.length, currentQuery: query },
 				});
 
+				let attempts: SearchAttempt[] = [];
 				try {
 					const { answer, results, inlineContent, provider } = await search(
 						query,
@@ -283,13 +331,16 @@ export function registerWebSearchTool(pi: ExtensionAPI): void {
 								typeof params.category === "string" && params.category.trim() ? params.category.trim() : undefined,
 							includeContent: params.includeContent,
 							signal,
+							onAttempts: (list) => {
+								attempts = list;
+							},
 						},
 						ctx,
 					);
 
 					if (signal?.aborted) break;
 
-					searchResults.push({ query, answer, results, error: null, provider });
+					searchResults.push({ query, answer, results, error: null, provider, ...withAttempts(attempts) });
 					for (const r of results) {
 						if (!allUrls.includes(r.url)) {
 							allUrls.push(r.url);
@@ -299,7 +350,7 @@ export function registerWebSearchTool(pi: ExtensionAPI): void {
 				} catch (err) {
 					if (signal?.aborted) break;
 					const message = err instanceof Error ? err.message : String(err);
-					searchResults.push({ query, answer: "", results: [], error: message });
+					searchResults.push({ query, answer: "", results: [], error: message, ...withAttempts(attempts) });
 				}
 			}
 

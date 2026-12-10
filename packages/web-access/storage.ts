@@ -45,12 +45,22 @@ interface CacheFile {
 	ino: number;
 }
 
+export interface SearchAttempt {
+	provider: string;
+	/** ok, empty, skipped, aborted, or a failure kind such as rate_limited. */
+	outcome: string;
+	ms: number;
+	detail?: string;
+}
+
 export interface QueryResultData {
 	query: string;
 	answer: string;
 	results: SearchResult[];
 	error: string | null;
 	provider?: string;
+	/** Providers tried for this query, in order (absent in sessions saved before attempts existed). */
+	attempts?: SearchAttempt[];
 }
 
 interface FetchCacheRef {
