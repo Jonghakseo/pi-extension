@@ -29,6 +29,12 @@ pi install npm:@ryan_nookpi/pi-extension-web-access
 - `exa`: 항상 Exa입니다.
 - `openai`: OpenAI만 씁니다. Codex 로그인이 없으면 폴백 없이 `/login` 안내 에러를 돌려줍니다.
 
+내부적으로는 각 `provider` 값이 공급자 순위 목록입니다(`auto`는 Codex 모델이면 `[openai(20초), exa]`, 아니면 `[exa]`). 실행기는 목록 순서대로 시도하고, 공급자마다 결과를 `attempts`(공급자, 결과, 걸린 ms, 사유)로 남깁니다. 결과 값은 `ok`, `empty`, `skipped`(쿨다운 중), `aborted`, 또는 실패 종류(`rate_limited`, `quota_exhausted`, `auth`, `transient`, `uncertain`, `not_found`, `invalid`)입니다. 연결이 열리기 전에 실패하면 `transient`, 요청을 보낸 뒤 타임아웃이면 `uncertain`입니다. `not_found`·`invalid`는 다른 공급자도 같은 답일 것이라 거기서 멈춥니다. 다만 Codex 엔드포인트의 4xx는 계정·모델 문제라 지금처럼 Exa로 넘어갑니다. 빈 결과는 다음 공급자로 넘기고, 모두 비면 마지막 빈 결과를 돌려줍니다.
+
+공급자가 429를 주면 `retry-after`만큼(없으면 60초), 키·로그인을 거부하면 6시간, 할당량이 끝났다고 하면 다음 리셋까지(Exa는 다음 달 1일 UTC, Codex는 응답에 적힌 리셋 시각이나 1시간) 그 공급자를 쉬게 합니다. 쿨다운은 `~/.pi/web-access/state.json`에 적어 같은 Mac의 Pi 프로세스가 함께 봅니다(임시 파일에 쓴 뒤 이름을 바꿔 덮습니다). 키 거부·소진 쿨다운은 그때 쓴 자격의 해시에 묶여 있어서, 키를 바꾸거나 `/login`을 다시 하면 바로 다시 시도합니다. 키 없이 보낸 요청(키 없는 Exa MCP, 로그인 없음)이 거부된 것은 쿨다운하지 않습니다. 쿨다운 중인 공급자는 부르지 않고 건너뛰고, 그 사이 다른 공급자가 답하면 답변 앞 노트에 건너뛴 이유가 붙습니다. 모두 건너뛰면 쿨다운 사유를 담은 에러가 납니다. 파일을 지우면 쿨다운이 모두 풀립니다.
+
+도구 결과 `details`에는 기존 필드에 더해 `provider`(답한 공급자, 여럿이면 `, `로 이음), `attempts`(쿼리별 `{ query, provider, outcome, ms, detail? }` 배열), `attemptSummary`(예: `openai rate_limited 812ms → exa ok 1430ms`)가 들어갑니다.
+
 OpenAI 검색은 Pi `/login`으로 로그인한 Codex(ChatGPT 구독) 자격이 있어야 하고, 호출할 때마다 구독 사용량을 씁니다. 그 OAuth 토큰만 `https://chatgpt.com/backend-api/codex/responses`로 보내며 에러 메시지에서는 가립니다. 요청 타임아웃은 60초입니다. 검색에 쓰는 모델은 가장 최신 `luna` 계열(없으면 최신 `gpt-N`)을 고르고, `openaiSearchModel`로 고정할 수 있습니다. 도메인 필터는 호스티드 검색의 `allowed_domains`/`blocked_domains`로, 최근성과 `category`는 지시문으로 전달합니다. 결과는 인용 출처 목록과 요약 답변입니다.
 
 `fetch_content`의 `mode`는 `readable`(기본)과 `raw`입니다. `raw`는 JSON, XML, 일반 텍스트 같은 텍스트 응답의 본문을 그대로 반환합니다. 마크다운 우선 Accept 헤더를 쓰지 않고, Readability 변환도 하지 않습니다. 응답은 5MB까지, 타임아웃은 기본 30초입니다. 이미지·PDF 같은 비텍스트 content-type은 에러로 돌려주고, HTTP 오류 상태는 본문과 함께 에러로 표시합니다. GitHub·YouTube·로컬 영상 처리와 Jina 폴백은 타지 않으며 `http://`, `https://` 외의 URL은 거부합니다.
@@ -43,7 +49,7 @@ fetch_content({ url: "https://example.com/api/items.json", mode: "raw" })
 
 `fetch_content`가 가져온 URL 전문은 세션 JSONL이 아니라 Pi 설정 디렉터리(`~/.pi`) 아래 `web-search-cache`에 저장됩니다. 세션에는 URL·제목·길이 같은 메타데이터와 캐시 참조만 남습니다. 캐시 수명은 1시간이고 최대 128개, 128MiB입니다. 한도를 넘으면 오래된 항목부터 지웁니다. macOS·Linux에서 디렉터리는 `0700`, 파일은 `0600`으로 유지합니다. `PI_WEB_ACCESS_CACHE_ROOT`로 루트 디렉터리를 바꿀 수 있고, 캐시는 그 안의 `web-search-cache`에 생깁니다. 같은 값 없이 이어 연 세션은 거기 저장된 본문을 읽지 못합니다. 캐시가 만료되거나 지워진 뒤 `get_search_content`를 부르면 "Cached fetched content is missing or expired" 에러가 URL별로 나옵니다. 캐시 도입 전 세션에 본문이 그대로 들어 있는 기록은 1시간 안이면 그대로 읽힙니다.
 
-Pi `codemode` 스크립트에서 `tools.web_search`와 `tools.fetch_content`를 부르면 텍스트 대신 구조화된 데이터를 돌려줍니다(두 도구의 `outputSchema`). `web_search`는 `{ responseId, fetchId, queries: [{ query, answer, error, provider?, results: [{ title, url, snippet }] }] }`이고, `fetch_content`는 `{ responseId, urls: [{ url, title, content, error, duration? }] }`입니다. `content`는 모델에게 보이는 30,000자 상한 없이 추출한 전문입니다. 모든 쿼리나 URL이 실패해도 쿼리·URL별 `error`가 담긴 데이터가 함께 오고 `isError`가 붙습니다. 스크립트가 부른 `web_search`에서는 `includeContent`가 백그라운드 대신 본문을 받을 때까지 기다리고, 결과의 `fetchId`로 `get_search_content`를 쓸 수 있습니다. 모델이 직접 부를 때의 출력은 그대로입니다.
+Pi `codemode` 스크립트에서 `tools.web_search`와 `tools.fetch_content`를 부르면 텍스트 대신 구조화된 데이터를 돌려줍니다(두 도구의 `outputSchema`). `web_search`는 `{ responseId, fetchId, queries: [{ query, answer, error, provider?, attempts?: [{ provider, outcome, ms, detail? }], results: [{ title, url, snippet }] }] }`이고, `fetch_content`는 `{ responseId, urls: [{ url, title, content, error, duration? }] }`입니다. `content`는 모델에게 보이는 30,000자 상한 없이 추출한 전문입니다. 모든 쿼리나 URL이 실패해도 쿼리·URL별 `error`가 담긴 데이터가 함께 오고 `isError`가 붙습니다. 스크립트가 부른 `web_search`에서는 `includeContent`가 백그라운드 대신 본문을 받을 때까지 기다리고, 결과의 `fetchId`로 `get_search_content`를 쓸 수 있습니다. 모델이 직접 부를 때의 출력은 그대로입니다.
 
 ```js
 const { queries } = await tools.web_search({ queries: ["pi codemode", "exa search"] });
@@ -86,7 +92,7 @@ get_search_content({ responseId: "abc123", urlIndex: 0, findText: ["timeout", "r
 
 `fetchContent.domainPolicy`는 선택 사항이고 생략하면 꺼집니다. 호스트 이름은 자기 자신과 서브도메인에 모두 매치되며, 두 목록에 다 걸리면 `deny`가 이깁니다. `allow`가 비어 있지 않으면 거기에 없는 호스트는 거부합니다. GitHub·YouTube처럼 별도 처리하는 URL과 redirect 대상에도 적용하고, 로컬 파일 경로는 대상이 아닙니다. 막힌 URL은 Jina Reader 폴백으로도 보내지 않습니다. 설정이 잘못되면 fetch를 허용하지 않고 에러를 돌려줍니다.
 
-Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. PDF 추출 결과는 기본적으로 `~/Downloads`에 저장됩니다.
+Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운은 `~/.pi/web-access/state.json`에 있습니다. PDF 추출 결과는 기본적으로 `~/Downloads`에 저장됩니다.
 
 ## 선택 의존성
 
@@ -100,6 +106,7 @@ Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. PDF 추출 결과는
 
 ## 원본 대비 차이
 
+- 검색 공급자 계약(`providers/base.ts`의 `ProviderSpec`, `ProviderError`, `classifyHttp`)과 순위 페일오버·쿨다운 규칙(`routing/run.ts`, `routing/cooldowns.ts`)은 [freescraperapi](https://github.com/Atipico1/freescraperapi)(MIT, Copyright (c) 2026 Seongil Park, 커밋 `4012b5a`)의 `providers/base.py`, `engine.py`, `store.py`를 TypeScript로 옮긴 것입니다. 원본의 planner 점수, 할당량 장부(예약·정산), health, 응답 캐시, `explain`, 공급자 자동 등록은 가져오지 않았습니다. 쿨다운은 SQLite 대신 JSON 파일에 두고, 키 없이 보낸 요청의 `auth` 실패는 쿨다운하지 않으며, 키 거부·소진 쿨다운을 자격 해시에 묶었고, Codex 4xx는 멈추지 않고 넘어갑니다.
 - 검색 provider는 Exa(키 또는 키 없는 MCP)와, Pi `/login`으로 로그인한 Codex 구독 OpenAI(원본의 `openai-search`)만 남겼습니다. OpenAI는 `openaiApiKey`/`OPENAI_API_KEY`, `openaiResponsesUrl` 게이트웨이, provider baseUrl 재사용, alpha search, 현재 모델 직접 검색, Kimi를 가져오지 않았고 Codex 엔드포인트로만 요청합니다. 원본의 `auto` 라우팅은 `openai-codex` 모델일 때 OpenAI, 실패하면 Exa로 단순화했습니다.
 - 실패한 호출을 `isError: true`로 표시합니다(원본 0.37.0).
 - `fetch_content`가 HTTP 요청에서 `text/markdown`을 먼저 요청합니다(원본 0.36.0). 서버가 `text/markdown`·`text/x-markdown`으로 답하면 Readability를 거치지 않고 본문을 그대로 씁니다. 500자 미만의 짧은 마크다운은 브라우저 Accept 헤더로 한 번 더 요청합니다.
