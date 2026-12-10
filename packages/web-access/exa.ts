@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { activityMonitor } from "./activity.js";
 import { loadConfigSection, normalizeApiKey } from "./config.js";
 import type { ExtractedContent } from "./extract.js";
+import { HttpStatusError } from "./providers/base.js";
 import type { SearchOptions, SearchResponse } from "./search-types.js";
 
 const EXA_ANSWER_URL = "https://api.exa.ai/answer";
@@ -69,7 +70,8 @@ function loadExaConfig(): ExaConfig {
 	}));
 }
 
-function getApiKey(): string | null {
+/** The Exa API key in use, or null on the keyless MCP path. */
+export function getExaApiKey(): string | null {
 	return normalizeApiKey(process.env.EXA_API_KEY) ?? loadExaConfig().exaApiKey;
 }
 
@@ -120,9 +122,19 @@ function reserveRequestBudget(): { exhausted: true } | null {
 	return null;
 }
 
-function requestSignal(signal?: AbortSignal): AbortSignal {
-	const timeout = AbortSignal.timeout(60000);
+function requestSignal(signal?: AbortSignal, timeoutMs = 60000): AbortSignal {
+	const timeout = AbortSignal.timeout(timeoutMs);
 	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function throwExaApiError(response: Response): Promise<never> {
+	const errorText = await response.text();
+	throw new HttpStatusError(
+		`Exa API error ${response.status}: ${errorText.slice(0, 300)}`,
+		response.status,
+		errorText,
+		response.headers.get("retry-after"),
+	);
 }
 
 function recencyToStartDate(filter: string): string {
@@ -209,6 +221,7 @@ export async function callExaMcp(
 	toolName: string,
 	args: Record<string, unknown>,
 	signal?: AbortSignal,
+	timeoutMs?: number,
 ): Promise<string> {
 	const response = await fetch(EXA_MCP_URL, {
 		method: "POST",
@@ -225,12 +238,17 @@ export async function callExaMcp(
 				arguments: args,
 			},
 		}),
-		signal: requestSignal(signal),
+		signal: requestSignal(signal, timeoutMs),
 	});
 
 	if (!response.ok) {
 		const errorText = await response.text();
-		throw new Error(`Exa MCP error ${response.status}: ${errorText.slice(0, 300)}`);
+		throw new HttpStatusError(
+			`Exa MCP error ${response.status}: ${errorText.slice(0, 300)}`,
+			response.status,
+			errorText,
+			response.headers.get("retry-after"),
+		);
 	}
 
 	const body = await response.text();
@@ -380,6 +398,7 @@ async function searchWithExaMcp(query: string, options: ExaSearchOptions = {}): 
 				contextMaxCharacters: options.includeContent ? 50000 : 3000,
 			},
 			options.signal,
+			options.timeoutMs,
 		);
 		const parsedResults = parseMcpResults(text);
 		activityMonitor.logComplete(activityId, 200);
@@ -413,7 +432,7 @@ async function searchWithExaMcp(query: string, options: ExaSearchOptions = {}): 
 }
 
 export function isExaAvailable(): boolean {
-	if (getApiKey()) {
+	if (getExaApiKey()) {
 		const usage = readUsage();
 		return usage.count < MONTHLY_LIMIT;
 	}
@@ -421,11 +440,11 @@ export function isExaAvailable(): boolean {
 }
 
 export function hasExaApiKey(): boolean {
-	return !!getApiKey();
+	return !!getExaApiKey();
 }
 
 export async function searchWithExa(query: string, options: ExaSearchOptions = {}): Promise<ExaSearchResult> {
-	const apiKey = getApiKey();
+	const apiKey = getExaApiKey();
 	if (!apiKey) {
 		return searchWithExaMcp(query, options);
 	}
@@ -454,13 +473,10 @@ export async function searchWithExa(query: string, options: ExaSearchOptions = {
 					query,
 					text: true,
 				}),
-				signal: requestSignal(options.signal),
+				signal: requestSignal(options.signal, options.timeoutMs),
 			});
 
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error(`Exa API error ${response.status}: ${errorText.slice(0, 300)}`);
-			}
+			if (!response.ok) await throwExaApiError(response);
 
 			const data = (await response.json()) as ExaAnswerResponse;
 			activityMonitor.logComplete(activityId, response.status);
@@ -490,13 +506,10 @@ export async function searchWithExa(query: string, options: ExaSearchOptions = {
 					highlights: true,
 				},
 			}),
-			signal: requestSignal(options.signal),
+			signal: requestSignal(options.signal, options.timeoutMs),
 		});
 
-		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(`Exa API error ${response.status}: ${errorText.slice(0, 300)}`);
-		}
+		if (!response.ok) await throwExaApiError(response);
 
 		const data = (await response.json()) as ExaSearchResponse;
 		activityMonitor.logComplete(activityId, response.status);

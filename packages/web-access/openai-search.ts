@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { activityMonitor } from "./activity.js";
 import { loadConfigSection } from "./config.js";
+import { HttpStatusError } from "./providers/base.js";
 import type { SearchOptions, SearchResponse, SearchResult } from "./search-types.js";
 
 /**
@@ -423,7 +424,12 @@ async function runOpenAISearch(query: string, options: SearchOptions, auth: Open
 
 		if (!response.ok) {
 			const errorText = redact(await response.text(), auth.apiKey);
-			throw new Error(`OpenAI API error ${response.status}: ${errorText.slice(0, 300)}`);
+			throw new HttpStatusError(
+				`OpenAI API error ${response.status}: ${errorText.slice(0, 300)}`,
+				response.status,
+				errorText,
+				response.headers.get("retry-after"),
+			);
 		}
 
 		const parsed = await parseOpenAIResponse(response);

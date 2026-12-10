@@ -20,6 +20,8 @@
 	],
 	"files": [
 		"*.ts",
+		"providers/*.ts",
+		"routing/*.ts",
 		"!*.test.ts",
 		"README.md",
 		"LICENSE"

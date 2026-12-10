@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setConfigPathForTests } from "./config.js";
 import { hasExaApiKey, searchWithExa } from "./exa.js";
 import { searchWithOpenAI } from "./openai-search.js";
 import { search } from "./search.js";
@@ -22,8 +26,17 @@ const exaSearch = vi.mocked(searchWithExa);
 const hasKey = vi.mocked(hasExaApiKey);
 
 describe("web search without Gemini", () => {
+	let dir: string;
 	beforeEach(() => {
 		vi.resetAllMocks();
+		// Keep provider cooldowns (~/.pi/web-access/state.json) of this machine out of the test.
+		dir = mkdtempSync(join(tmpdir(), "web-access-search-"));
+		setConfigPathForTests(join(dir, "web-search.json"));
+	});
+
+	afterEach(() => {
+		setConfigPathForTests(null);
+		rmSync(dir, { recursive: true, force: true });
 	});
 
 	it("exposes provider auto/exa/openai", () => {
