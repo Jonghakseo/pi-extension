@@ -284,6 +284,51 @@ describe("web_search failover", () => {
 		expect(calls.codex).toBe(2);
 	});
 
+	it("ties a rejected login to the token the request used, not one set up while it ran", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+		const sentTokens: string[] = [];
+		const calls = stubFetch({
+			codex: (init) => {
+				sentTokens.push(new Headers(init?.headers).get("authorization") ?? "");
+				return new Response("bad token", { status: 401 });
+			},
+			exa: () => exaAnswer(),
+		});
+		const ctx = codexCtx();
+		let lookups = 0;
+		// The first search sees "old" until its request has gone out; every later lookup sees "new".
+		ctx.modelRegistry.getApiKeyAndHeaders = async () => {
+			lookups++;
+			return { ok: true, apiKey: lookups <= 2 ? "old" : "new", headers: {} };
+		};
+		const tool = webSearchTool();
+
+		await tool.execute("1", { query: "q" }, undefined, undefined, ctx);
+		expect(sentTokens).toEqual(["Bearer old"]);
+		expect(cooldowns().openai?.kind).toBe("auth");
+
+		const second = await tool.execute("2", { query: "q" }, undefined, undefined, ctx);
+		expect(calls.codex).toBe(2);
+		expect(sentTokens[1]).toBe("Bearer new");
+		expect(outcomes(second)).toEqual(["openai:auth", "exa:ok"]);
+	});
+
+	it("does not take a Codex 403 challenge page for a rejected login", async () => {
+		const calls = stubFetch({
+			codex: () => new Response("<html><body>Just a moment...</body></html>", { status: 403 }),
+			exa: () => exaAnswer(),
+		});
+		const tool = webSearchTool();
+
+		const result = await tool.execute("1", { query: "q" }, undefined, undefined, codexCtx());
+		await tool.execute("2", { query: "q" }, undefined, undefined, codexCtx());
+
+		expect(outcomes(result)).toEqual(["openai:transient", "exa:ok"]);
+		expect(calls.codex).toBe(2);
+		expect(cooldowns()).toEqual({});
+	});
+
 	it("waits out a Codex usage limit until the reset it reports", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
@@ -308,6 +353,18 @@ describe("web_search failover", () => {
 		expect(outcomes(first)).toEqual(["exa:auth"]);
 		expect(calls.exa).toBe(2);
 		expect(cooldowns()).toEqual({});
+	});
+
+	it("waits at most an hour when keyless Exa says its quota is gone", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+		stubFetch({ exa: () => new Response("free quota exceeded", { status: 429 }) });
+
+		const result = await webSearchTool().execute("1", { query: "q" }, undefined, undefined, otherCtx);
+
+		expect(outcomes(result)).toEqual(["exa:quota_exhausted"]);
+		expect(cooldowns().exa?.kind).toBe("quota_exhausted");
+		expect(Date.parse(cooldowns().exa?.until ?? "")).toBeLessThanOrEqual(Date.parse("2026-12-10T13:00:00Z"));
 	});
 
 	it("survives a damaged state file", async () => {

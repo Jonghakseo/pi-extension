@@ -74,6 +74,10 @@ export class RouteError extends Error {
 }
 
 const RATE_LIMIT_DEFAULT_S = 60;
+/** Longest a rate limit benches a provider, whatever retry-after says. */
+const MAX_RATE_LIMIT_COOLDOWN_MS = 60 * 60 * 1000;
+/** Keyless limits are short-lived and unpublished, so a keyless quota error without a reset waits this long. */
+const KEYLESS_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
 const AUTH_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const MAX_QUOTA_COOLDOWN_MS = 31 * 24 * 60 * 60 * 1000;
 const MIN_TIME_LEFT_MS = 100;
@@ -106,7 +110,7 @@ function cooldownFor(
 	const detail = shortText(error.message, 200);
 	if (error.kind === "rate_limited") {
 		return {
-			until: now + (error.retryAfterS ?? RATE_LIMIT_DEFAULT_S) * 1000,
+			until: now + Math.min((error.retryAfterS ?? RATE_LIMIT_DEFAULT_S) * 1000, MAX_RATE_LIMIT_COOLDOWN_MS),
 			kind: error.kind,
 			reason: `rate limited: ${detail}`,
 		};
@@ -117,10 +121,11 @@ function cooldownFor(
 		return { until: now + AUTH_COOLDOWN_MS, kind: error.kind, reason: `credential rejected: ${detail}`, credential };
 	}
 	if (error.kind === "quota_exhausted") {
-		const until =
-			error.retryAfterS !== undefined
-				? now + Math.min(error.retryAfterS * 1000, MAX_QUOTA_COOLDOWN_MS)
-				: quotaResetAt(spec.quotaReset, now);
+		let until: number;
+		if (error.retryAfterS !== undefined) until = now + Math.min(error.retryAfterS * 1000, MAX_QUOTA_COOLDOWN_MS);
+		else if (credential === undefined)
+			until = Math.min(quotaResetAt(spec.quotaReset, now), now + KEYLESS_QUOTA_COOLDOWN_MS);
+		else until = quotaResetAt(spec.quotaReset, now);
 		return { until, kind: error.kind, reason: `quota exhausted: ${detail}`, credential: credential ?? null };
 	}
 	return undefined;
@@ -187,6 +192,8 @@ export async function runRoute<T>(
 			timeoutMs = Math.min(timeoutMs ?? Number.POSITIVE_INFINITY, Math.floor(left));
 		}
 
+		// The credential this request goes out with; a cooldown must name it, not one set up later.
+		const credential = await currentCredential(step);
 		const t0 = performance.now();
 		let value: T;
 		try {
@@ -201,8 +208,7 @@ export async function runRoute<T>(
 			const error = toProviderError(err);
 			attempts.push({ provider: spec.id, outcome: error.kind, ms, detail: shortText(error.message) });
 			problems.push({ spec, error });
-			const needsCredential = error.kind === "auth" || error.kind === "quota_exhausted";
-			const next = cooldownFor(spec, error, needsCredential ? await currentCredential(step) : undefined, Date.now());
+			const next = cooldownFor(spec, error, credential, Date.now());
 			if (next) {
 				try {
 					store.set(spec.id, next);

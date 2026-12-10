@@ -21,6 +21,8 @@ describe("classifyHttp", () => {
 		[402, "Payment required", "quota_exhausted"],
 		[429, "Too many requests", "rate_limited"],
 		[429, "You exceeded your current quota", "quota_exhausted"],
+		[429, "You have exceeded your rate limit", "rate_limited"],
+		[403, "insufficient permissions", "auth"],
 		[404, "Not found", "not_found"],
 		[410, "Gone", "not_found"],
 		[400, "query must not be empty", "invalid"],
@@ -161,13 +163,50 @@ describe("runRoute", () => {
 		expect(limits[0]).toBeLessThanOrEqual(300);
 	});
 
+	it("cools a rate-limited provider down for retry-after, but never longer than an hour", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+		const now = Date.now();
+
+		await runRoute(
+			[failing("a", new HttpStatusError("A 429", 429, "You have exceeded your rate limit", "10")), answering("b", "B")],
+			{ store },
+		);
+		await runRoute([failing("c", new HttpStatusError("C 429", 429, "slow down", "7776000")), answering("b", "B")], {
+			store,
+		});
+
+		expect(store.get("a", now)).toMatchObject({ kind: "rate_limited", until: now + 10_000 });
+		expect(store.get("c", now)).toMatchObject({ kind: "rate_limited", until: now + 60 * 60 * 1000 });
+	});
+
+	it("waits at most an hour when a keyless call reports an exhausted quota without a reset", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+		const now = Date.now();
+
+		await runRoute([failing("a", new HttpStatusError("A 429", 429, "free quota used up")), answering("b", "B")], {
+			store,
+		});
+
+		const cooldown = store.get("a", now);
+		expect(cooldown?.kind).toBe("quota_exhausted");
+		expect(cooldown?.until).toBeLessThanOrEqual(now + 60 * 60 * 1000);
+	});
+
 	it("names every cooling provider when all are skipped", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
 		await runRoute([failing("a", new HttpStatusError("A 429", 429, "")), answering("b", "B")], { store });
-		await runRoute([failing("b", new HttpStatusError("B 402", 402, "pay"))], { store }).catch(() => {});
+		// A keyed provider: keyless quota errors wait at most an hour instead of the month reset.
+		const keyB = async () => "key-b";
+		await runRoute([{ ...failing("b", new HttpStatusError("B 402", 402, "pay")), credential: keyB }], { store }).catch(
+			() => {},
+		);
 
-		const error = await runRoute([answering("a", "A"), answering("b", "B")], { store }).catch((err: unknown) => err);
+		const error = await runRoute([answering("a", "A"), { ...answering("b", "B"), credential: keyB }], { store }).catch(
+			(err: unknown) => err,
+		);
 
 		expect(error).toMatchObject({ reason: "all_skipped" });
 		expect((error as Error).message).toBe(

@@ -91,7 +91,9 @@ export class HttpStatusError extends Error {
 	}
 }
 
-const QUOTA_WORDS = ["quota", "credit", "exceeded your", "insufficient", "upgrade", "plan limit", "out of"];
+// Narrower than freescraperapi's list on purpose: a wrong quota guess here costs a cooldown
+// until the month's reset, so only words that cannot mean a rate limit or a permission count.
+const QUOTA_WORDS = ["quota", "credit", "plan limit"];
 // Rejected keys that some providers report as 400/422 (Brave, YouTube, Scrapingdog).
 const BAD_KEY_PHRASES = [
 	"subscription_token_invalid",

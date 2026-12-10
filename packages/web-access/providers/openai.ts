@@ -35,6 +35,15 @@ function codexErrorBody(body: string): Record<string, unknown> | undefined {
 	}
 }
 
+function isJson(body: string): boolean {
+	try {
+		JSON.parse(body);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Seconds until a Codex usage limit resets, from `resets_in_seconds` or `resets_at` (epoch seconds). */
 function resetSeconds(error: Record<string, unknown>, now: number): number | undefined {
 	if (typeof error.resets_in_seconds === "number" && error.resets_in_seconds >= 0) return error.resets_in_seconds;
@@ -63,6 +72,10 @@ export function classifyOpenAIError(err: unknown, now: number = Date.now()): Pro
 		});
 	}
 	const classified = classifyHttp(err.status, err.body, err.retryAfter, err.message);
+	if (err.status === 403 && !isJson(err.body)) {
+		// A non-JSON 403 is a proxy or bot challenge page (e.g. Cloudflare), not Codex refusing the login.
+		return new ProviderError("transient", err.message, { retryAfterS: classified.retryAfterS, cause: err });
+	}
 	// A 4xx from the Codex endpoint is about this account, model or endpoint, not the query,
 	// so another provider can still answer it: keep falling back as before.
 	const kind = classified.kind === "not_found" || classified.kind === "invalid" ? "transient" : classified.kind;
