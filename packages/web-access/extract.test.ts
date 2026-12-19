@@ -14,9 +14,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setConfigPathForTests } from "./config.js";
 import { extractContent, fetchAllContent } from "./extract.js";
+import { setCaptionLimitsForTests } from "./youtube-captions.js";
 
 // The SSRF guard blocks loopback, so the local test servers need an explicit exemption.
 let configDir: string;
@@ -766,6 +767,8 @@ const hasFfmpeg = !(spawnSync("ffmpeg", ["-version"]).error || spawnSync("ffprob
 /**
  * Puts a fake `yt-dlp` first on PATH. `-J` prints `info`; a download writes a copy of
  * `clip` for each requested section, the way yt-dlp names sections with %(section_start)s.
+ * `--load-info-json` writes `captions.json3` from `dir` as the requested caption track, or,
+ * like yt-dlp with -i, prints `captions-error.txt` to stderr and exits 0 without writing it.
  * Every invocation's arguments are appended to the returned log file, one call per line.
  */
 function installFakeYtDlp(dir: string, info: object, clip: string): { log: string; restore: () => void } {
@@ -773,6 +776,20 @@ function installFakeYtDlp(dir: string, info: object, clip: string): { log: strin
 	const script = `#!/bin/sh
 echo "$*" >> "${log}"
 if [ "$1" = "-J" ]; then cat "${join(dir, "info.json")}"; exit 0; fi
+if [ "$1" = "--load-info-json" ]; then
+  cp "$2" "${join(dir, "loaded-info.json")}"
+  if [ -f "${join(dir, "captions-error.txt")}" ]; then cat "${join(dir, "captions-error.txt")}" >&2; exit 0; fi
+  out=""; lang=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -o) out="$2"; shift 2;;
+      --sub-langs) lang="$2"; shift 2;;
+      *) shift;;
+    esac
+  done
+  cp "${join(dir, "captions.json3")}" "$(echo "$out" | sed "s/%(ext)s/$lang.json3/")"
+  exit 0
+fi
 out=""; sections=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -839,76 +856,134 @@ describe("YouTube frames", () => {
 });
 
 describe("YouTube transcripts", () => {
-	it("returns the caption transcript of the spoken language with a header", async () => {
-		const requested: string[] = [];
-		const server = createServer((request, response) => {
-			requested.push(String(request.url));
-			response.setHeader("content-type", "application/json");
-			response.end(
-				JSON.stringify({
-					events: [
-						{ tStartMs: 0, segs: [{ utf8: "hello" }, { utf8: " everyone" }] },
-						{ tStartMs: 45_000, segs: [{ utf8: "second part" }] },
-					],
-				}),
-			);
-		});
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
-		try {
-			const address = server.address();
-			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
-			const base = `http://127.0.0.1:${address.port}`;
-			const fake = installFakeYtDlp(
-				dir,
-				{
-					title: "Talk title",
-					channel: "Talk channel",
-					duration: 75,
-					language: "ko",
-					subtitles: { live_chat: [{ ext: "json", url: `${base}/chat` }] },
-					automatic_captions: {
-						"en-orig": [{ ext: "json3", url: `${base}/en-orig` }],
-						"ko-orig": [{ ext: "json3", url: `${base}/ko-orig` }],
-					},
-				},
-				"",
-			);
-			try {
-				const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-				expect(result.error).toBeNull();
-				expect(result.title).toBe("Talk title");
-				expect(result.duration).toBe(75);
-				expect(requested).toEqual(["/ko-orig"]);
-				expect(result.content).toBe(
-					"# Talk title\n\n> Channel: Talk channel · Duration: 1:15 · Captions: ko-orig (speech recognition)\n" +
-						"> Source: https://www.youtube.com/watch?v=dQw4w9WgXcQ\n\n[0:00] hello everyone\n[0:45] second part",
-				);
-			} finally {
-				fake.restore();
-			}
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-		}
+	const talk = {
+		title: "Talk title",
+		channel: "Talk channel",
+		duration: 75,
+		language: "ko",
+		webpage_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		subtitles: { live_chat: [{ ext: "json", url: "https://captions.test/chat" }] },
+		automatic_captions: {
+			"en-orig": [{ ext: "json3", url: "https://captions.test/en-orig" }],
+			"ko-orig": [{ ext: "json3", url: "https://captions.test/ko-orig" }],
+		},
+	};
+	const captions = {
+		events: [
+			{ tStartMs: 0, segs: [{ utf8: "hello" }, { utf8: " everyone" }] },
+			{ tStartMs: 45_000, segs: [{ utf8: "second part" }] },
+		],
+	};
+	let dir: string;
+	let fake: { log: string; restore: () => void };
+
+	beforeEach(() => {
+		// Each test starts without a pause, a request log or cached transcripts.
+		rmSync(join(configDir, "web-access"), { recursive: true, force: true });
+		rmSync(join(configDir, "youtube-transcripts"), { recursive: true, force: true });
+		setCaptionLimitsForTests({ minIntervalMs: 0 });
+		dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
+		writeFileSync(join(dir, "captions.json3"), JSON.stringify(captions));
+		fake = installFakeYtDlp(dir, talk, "");
+	});
+
+	afterEach(() => {
+		fake.restore();
+		setCaptionLimitsForTests(null);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	const calls = (flag: string) =>
+		readFileSync(fake.log, "utf8")
+			.split("\n")
+			.filter((line) => line.startsWith(flag));
+
+	it("downloads the spoken language's captions with yt-dlp and adds a header", async () => {
+		const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+		expect(result.error).toBeNull();
+		expect(result.title).toBe("Talk title");
+		expect(result.duration).toBe(75);
+		expect(result.content).toBe(
+			"# Talk title\n\n> Channel: Talk channel · Duration: 1:15 · Captions: ko-orig (speech recognition)\n" +
+				"> Source: https://www.youtube.com/watch?v=dQw4w9WgXcQ\n\n[0:00] hello everyone\n[0:45] second part",
+		);
+		const [download] = calls("--load-info-json");
+		expect(download).toContain("--write-auto-subs --sub-langs ko-orig --sub-format json3");
+		// Without webpage_url, a failed download cannot make yt-dlp extract the video again.
+		const loaded = JSON.parse(readFileSync(join(dir, "loaded-info.json"), "utf8"));
+		expect(loaded.webpage_url).toBeUndefined();
+		expect(loaded.title).toBe("Talk title");
+	});
+
+	it("serves a transcript read in the last week without asking YouTube again", async () => {
+		const first = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+		const callsAfterFirst = readFileSync(fake.log, "utf8");
+		const second = await extractContent("https://youtu.be/dQw4w9WgXcQ");
+		expect(second.error).toBeNull();
+		expect(second.content).toBe(first.content);
+		expect(second.duration).toBe(75);
+		expect(readFileSync(fake.log, "utf8")).toBe(callsAfterFirst);
+	});
+
+	it("pauses every caption request for an hour after YouTube answers 429", async () => {
+		writeFileSync(
+			join(dir, "captions-error.txt"),
+			"WARNING: Unable to download video subtitles for 'ko-orig': HTTP Error 429: Too Many Requests\n",
+		);
+		const blocked = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+		expect(blocked.error).toContain("YouTube is blocking caption requests from this network (HTTP 429)");
+		expect(blocked.error).toContain("(1 hour more)");
+		const callsAfterBlock = readFileSync(fake.log, "utf8");
+
+		const next = await extractContent("https://www.youtube.com/watch?v=aaaaaaaaaaa");
+		expect(next.error).toContain("Caption requests are paused until");
+		expect(readFileSync(fake.log, "utf8")).toBe(callsAfterBlock);
+	});
+
+	it("doubles the pause while YouTube keeps answering 429, and clears it after a success", async () => {
+		const state = join(configDir, "web-access", "youtube-captions.json");
+		mkdirSync(dirname(state), { recursive: true });
+		writeFileSync(
+			state,
+			JSON.stringify({ version: 1, strikes: 1, requests: [], pausedUntil: new Date(0).toISOString() }),
+		);
+		writeFileSync(
+			join(dir, "captions-error.txt"),
+			"WARNING: Unable to download video subtitles: HTTP Error 429: Too Many Requests\n",
+		);
+		const blocked = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+		expect(blocked.error).toContain("(2 hours more)");
+
+		writeFileSync(state, JSON.stringify({ version: 1, strikes: 3, requests: [] }));
+		rmSync(join(dir, "captions-error.txt"));
+		expect((await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).error).toBeNull();
+		expect(JSON.parse(readFileSync(state, "utf8")).strikes).toBe(0);
+	});
+
+	it("spaces caption requests apart", async () => {
+		setCaptionLimitsForTests({ minIntervalMs: 400 });
+		await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+		const started = Date.now();
+		const second = await extractContent("https://www.youtube.com/watch?v=aaaaaaaaaaa");
+		expect(second.error).toBeNull();
+		expect(Date.now() - started).toBeGreaterThanOrEqual(350);
+	});
+
+	it("stops at the hourly limit without asking YouTube", async () => {
+		setCaptionLimitsForTests({ minIntervalMs: 0, hourlyLimit: 1 });
+		expect((await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).error).toBeNull();
+		const limited = await extractContent("https://www.youtube.com/watch?v=aaaaaaaaaaa");
+		expect(limited.error).toContain("Caption request limit reached: 1 in the last hour");
+		expect(calls("--load-info-json")).toHaveLength(1);
 	});
 
 	it("points to frames when a video has no captions", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
-		const fake = installFakeYtDlp(
-			dir,
-			{ title: "Rain sounds", duration: 3600, subtitles: {}, automatic_captions: {} },
-			"",
-		);
-		try {
-			const result = await extractContent("https://youtu.be/dQw4w9WgXcQ");
-			expect(result.error).toContain("no captions");
-			expect(result.error).toContain("timestamp or frames");
-			expect(result.title).toBe("Rain sounds");
-		} finally {
-			fake.restore();
-			rmSync(dir, { recursive: true, force: true });
-		}
+		writeFileSync(join(dir, "info.json"), JSON.stringify({ title: "Rain sounds", duration: 3600 }));
+		const result = await extractContent("https://youtu.be/dQw4w9WgXcQ");
+		expect(result.error).toContain("no captions");
+		expect(result.error).toContain("timestamp or frames");
+		expect(result.title).toBe("Rain sounds");
+		expect(calls("--load-info-json")).toHaveLength(0);
 	});
 
 	it("reports why yt-dlp could not read the video", async () => {
