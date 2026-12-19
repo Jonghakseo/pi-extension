@@ -7,9 +7,10 @@
  * attempt; curl only runs when that attempt failed.
  */
 import { execFile } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { CONFIG_PATH, loadConfigSection } from "./config.js";
 
 /** The configured command and its arguments, or null when `fetchContent.curl` is not set. */
@@ -29,6 +30,38 @@ export function loadCurlCommand(): string[] | null {
 		if (!value.every((part) => typeof part === "string" && part.length > 0)) throw invalid();
 		return value as string[];
 	});
+}
+
+function isExecutableFile(path: string): boolean {
+	try {
+		accessSync(path, constants.X_OK);
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Why `fetchContent.curl` cannot work, for a warning when a session starts, or null when it is
+ * unset or runnable. A bare name is looked up on PATH, as execFile does.
+ */
+export function curlSetupProblem(): string | null {
+	let command: string[] | null;
+	try {
+		command = loadCurlCommand();
+	} catch (err) {
+		return err instanceof Error ? err.message : String(err);
+	}
+	if (!command) return null;
+	const name = command[0];
+	const candidates = name.includes("/")
+		? [name]
+		: (process.env.PATH ?? "")
+				.split(delimiter)
+				.filter(Boolean)
+				.map((dir) => join(dir, name));
+	if (candidates.some(isExecutableFile)) return null;
+	return `fetchContent.curl command not found: ${name}. Page fetches use Node's fetch only until it is installed or the setting is fixed.`;
 }
 
 function lastResponseHead(raw: string): { status: number; headers: Headers } {
@@ -90,7 +123,7 @@ export function createCurlFetch(command: string[], timeoutMs: number, maxBytes: 
 				execFile(
 					command[0],
 					args,
-					{ signal: init?.signal ?? undefined, timeout: timeoutMs + 5000 },
+					{ signal: init?.signal ?? undefined, timeout: Math.ceil(timeoutMs) + 5000 },
 					(err, _stdout, stderr) => {
 						if (!err) return resolve();
 						const code = (err as { code?: unknown }).code;

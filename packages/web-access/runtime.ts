@@ -5,6 +5,7 @@ import { updateWidget } from "./activity-widget.js";
 import { registerCommands } from "./commands.js";
 import { DEFAULT_SHORTCUTS, loadConfigForExtensionInit } from "./config-runtime.js";
 import { registerContentTools } from "./content-tools.js";
+import { curlSetupProblem } from "./curl-transport.js";
 import { state } from "./state.js";
 import { clearResults, restoreFromSession } from "./storage.js";
 import { registerWebSearchTool } from "./web-search-tool.js";
@@ -45,7 +46,12 @@ export default function initializeWebAccess(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.on("session_start", async (_event, ctx) => handleSessionChange(ctx));
+	pi.on("session_start", async (_event, ctx) => {
+		handleSessionChange(ctx);
+		// A missing curl command would otherwise show up only inside a failed fetch's error.
+		const curlProblem = curlSetupProblem();
+		if (curlProblem) ctx.ui.notify(curlProblem, "warning");
+	});
 	pi.on("session_tree", async (_event, ctx) => handleSessionChange(ctx));
 
 	pi.on("session_shutdown", () => {

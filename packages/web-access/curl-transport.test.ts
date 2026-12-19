@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setConfigPathForTests } from "./config.js";
-import { createCurlFetch } from "./curl-transport.js";
+import { createCurlFetch, curlSetupProblem } from "./curl-transport.js";
 import { extractContent } from "./extract.js";
 
 const ARTICLE = `<html><body><article><h1>Real page</h1>${"<p>Paragraph that only the browser-like fetch receives.</p>".repeat(20)}</article></body></html>`;
@@ -50,6 +50,13 @@ done
 		{ mode: 0o755 },
 	);
 	return { command, log };
+}
+
+/** A curl stand-in that never answers in time. */
+function sleepingCurl(seconds: number): string {
+	const command = join(dir, "sleeping-curl");
+	writeFileSync(command, `#!/bin/sh\nsleep ${seconds}\n`, { mode: 0o755 });
+	return command;
 }
 
 async function withServer(handler: RequestListener, run: (base: string) => Promise<void>): Promise<void> {
@@ -244,6 +251,36 @@ describe("fetchContent.curl second attempt", () => {
 		);
 	});
 
+	it("keeps one URL within one and a half times the direct timeout, and says it timed out", async () => {
+		useConfig({ curl: sleepingCurl(5) });
+		await withServer(
+			() => {},
+			async (base) => {
+				const started = Date.now();
+				const result = await extractContent(`${base}/slow`, undefined, { timeoutMs: 400 });
+				const elapsed = Date.now() - started;
+				expect(elapsed).toBeGreaterThanOrEqual(400);
+				expect(elapsed).toBeLessThan(1500);
+				// The curl stage had its own, shorter limit; the process may be killed before it logs anything.
+				expect(result.error).toMatch(/^Timed out after 0\.4s \(curl: Timed out after 0\.1s\)$/);
+			},
+		);
+	});
+
+	it("reports an invalid setting even when Node's fetch would have read the page", async () => {
+		useConfig({ curl: ["curl", ""] });
+		await withServer(
+			(_request, response) => {
+				response.setHeader("content-type", "text/html");
+				response.end(ARTICLE);
+			},
+			async (base) => {
+				const result = await extractContent(`${base}/page`);
+				expect(result.error).toContain("fetchContent.curl must be a command");
+			},
+		);
+	});
+
 	it("rejects a setting that is not a command", async () => {
 		useConfig({ curl: 42 });
 		await withServer(forbidden, async (base) => {
@@ -302,5 +339,36 @@ describe.skipIf(Boolean(spawnSync("curl", ["--version"]).error))("createCurlFetc
 				expect(paths).toEqual(["/list?filter[status]=open&ids={1,2}"]);
 			},
 		);
+	});
+});
+
+describe("curlSetupProblem", () => {
+	it("is null without the setting or when the command can be run", () => {
+		useConfig(undefined);
+		expect(curlSetupProblem()).toBeNull();
+		const curl = fakeCurl("HTTP/1.1 200 OK\r\n\r\n");
+		useConfig({ curl: [curl.command, "--impersonate", "chrome146"] });
+		expect(curlSetupProblem()).toBeNull();
+	});
+
+	it("finds a bare command name on PATH", () => {
+		fakeCurl("HTTP/1.1 200 OK\r\n\r\n");
+		const previous = process.env.PATH;
+		process.env.PATH = `${dir}:${previous}`;
+		try {
+			useConfig({ curl: "fake-curl" });
+			expect(curlSetupProblem()).toBeNull();
+			useConfig({ curl: "no-such-curl-command" });
+			expect(curlSetupProblem()).toBe(
+				"fetchContent.curl command not found: no-such-curl-command. Page fetches use Node's fetch only until it is installed or the setting is fixed.",
+			);
+		} finally {
+			process.env.PATH = previous;
+		}
+	});
+
+	it("names a setting that is not a command", () => {
+		useConfig({ curl: 42 });
+		expect(curlSetupProblem()).toContain("fetchContent.curl must be a command");
 	});
 });

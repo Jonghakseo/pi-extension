@@ -98,8 +98,17 @@ export interface ExtractOptions {
 
 const JINA_READER_BASE = "https://r.jina.ai/";
 const JINA_TIMEOUT_MS = 30000;
+// One URL gets 1.5 times the direct-fetch timeout in all (45s by default): Node's fetch first, then
+// curl for at most a third of that timeout (10s; successful curl reads took under 3s when measured),
+// then Jina with whatever time is left.
+const URL_BUDGET_FACTOR = 1.5;
+const CURL_TIMEOUT_SHARE = 1 / 3;
 
-async function extractWithJinaReader(url: string, signal?: AbortSignal): Promise<ExtractedContent | null> {
+async function extractWithJinaReader(
+	url: string,
+	signal?: AbortSignal,
+	timeoutMs = JINA_TIMEOUT_MS,
+): Promise<ExtractedContent | null> {
 	const jinaUrl = JINA_READER_BASE + url;
 
 	const activityId = activityMonitor.logStart({ type: "api", query: `jina: ${url}` });
@@ -110,7 +119,7 @@ async function extractWithJinaReader(url: string, signal?: AbortSignal): Promise
 				Accept: "text/markdown",
 				"X-No-Cache": "true",
 			},
-			signal: AbortSignal.any([AbortSignal.timeout(JINA_TIMEOUT_MS), ...(signal ? [signal] : [])]),
+			signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]),
 		});
 
 		if (!res.ok) {
@@ -434,6 +443,15 @@ export async function extractContent(
 		return { url, title: "", content: "", error: "Invalid URL" };
 	}
 
+	// A broken fetchContent.curl setting fails every fetch at once, like the other fetch settings,
+	// instead of only when Node's fetch happens to fail.
+	let curlCommand: string[] | null;
+	try {
+		curlCommand = loadCurlCommand();
+	} catch (err) {
+		return { url, title: "", content: "", error: errorMessage(err) };
+	}
+
 	try {
 		// PR and issue URLs go through gh api; null (gh missing or failing) falls through to HTTP.
 		const prIssueResult = await extractGitHubIssuePr(url, signal);
@@ -457,6 +475,8 @@ export async function extractContent(
 
 	if (signal?.aborted) return abortedResult(url);
 
+	const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const deadline = Date.now() + timeoutMs * URL_BUDGET_FACTOR;
 	let httpResult = await extractViaHttp(url, signal, options);
 
 	if (signal?.aborted) return abortedResult(url);
@@ -465,16 +485,10 @@ export async function extractContent(
 
 	// fetchContent.curl: a second direct attempt that connects the way a browser does.
 	// A PDF that was received but could not be read would fail the same way through curl.
-	let curlCommand: string[] | null;
-	try {
-		curlCommand = httpResult.error.startsWith("PDF extraction failed") ? null : loadCurlCommand();
-	} catch (err) {
-		return { url, title: "", content: "", error: errorMessage(err) };
-	}
-	if (curlCommand) {
-		const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-		const curlFetch = createCurlFetch(curlCommand, timeoutMs, MAX_PDF_BYTES);
-		const curlResult = await extractViaHttp(url, signal, options, true, curlFetch);
+	const curlTimeoutMs = Math.floor(Math.min(timeoutMs * CURL_TIMEOUT_SHARE, deadline - Date.now()));
+	if (curlCommand && curlTimeoutMs > 0 && !httpResult.error.startsWith("PDF extraction failed")) {
+		const curlFetch = createCurlFetch(curlCommand, curlTimeoutMs, MAX_PDF_BYTES);
+		const curlResult = await extractViaHttp(url, signal, { ...options, timeoutMs: curlTimeoutMs }, true, curlFetch);
 		if (signal?.aborted) return abortedResult(url);
 		if (!curlResult.error) return curlResult;
 		httpResult = { ...httpResult, error: `${httpResult.error} (curl: ${curlResult.error})` };
@@ -488,7 +502,9 @@ export async function extractContent(
 	} catch {
 		return httpResult;
 	}
-	const jinaResult = await extractWithJinaReader(url, signal);
+	const jinaTimeoutMs = Math.min(JINA_TIMEOUT_MS, deadline - Date.now());
+	if (jinaTimeoutMs <= 0) return httpResult;
+	const jinaResult = await extractWithJinaReader(url, signal, jinaTimeoutMs);
 	if (jinaResult) return jinaResult;
 	if (signal?.aborted) return abortedResult(url);
 
@@ -794,7 +810,11 @@ async function extractViaHttp(
 	const activityId = activityMonitor.logStart({ type: "fetch", url });
 
 	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+	let timedOut = false;
+	const timeoutId = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, timeoutMs);
 
 	const onAbort = () => controller.abort();
 	signal?.addEventListener("abort", onAbort);
@@ -1004,6 +1024,10 @@ async function extractViaHttp(
 			activityMonitor.logComplete(activityId, 0);
 		} else {
 			activityMonitor.logError(activityId, message);
+		}
+		// Our own timer aborted the request; "aborted" alone would read like the user cancelled it.
+		if (timedOut && !signal?.aborted) {
+			return { url, title: "", content: "", error: `Timed out after ${Number((timeoutMs / 1000).toFixed(1))}s` };
 		}
 		return { url, title: "", content: "", error: message };
 	} finally {
