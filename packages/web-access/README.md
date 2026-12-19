@@ -17,7 +17,7 @@ pi install npm:@ryan_nookpi/pi-extension-web-access
 | 이름 | 종류 | 설명 |
 |---|---|---|
 | `web_search` | 도구 | Exa 또는 Codex 구독 OpenAI로 검색합니다(`provider`). `queries`로 여러 검색을 한 번에 보내고, `includeContent`로 본문을 백그라운드에서 받아둘 수 있습니다. `category`(`news`, `research paper`, `pdf`, `github` 등)로 Exa 결과 종류를 좁힐 수 있습니다 |
-| `fetch_content` | 도구 | 웹 페이지(서버가 마크다운을 주면 그대로 사용), PDF(URL·로컬 경로), GitHub 저장소·PR·이슈, YouTube·로컬 영상에서 텍스트를 추출합니다. `mode: "raw"`를 주면 HTTP(S) 응답 본문을 가공 없이 돌려줍니다 |
+| `fetch_content` | 도구 | 웹 페이지(서버가 마크다운을 주면 그대로 사용), PDF(URL·로컬 경로), GitHub 저장소·PR·이슈, YouTube 자막에서 텍스트를 추출하고, YouTube·로컬 영상에서는 프레임 이미지를 뽑습니다. `mode: "raw"`를 주면 HTTP(S) 응답 본문을 가공 없이 돌려줍니다 |
 | `get_search_content` | 도구 | 이전 `web_search`·`fetch_content` 결과의 본문을 다시 가져옵니다. `offset`/`limit`로 잘라 읽거나 `findText`로 일치 구절만 찾을 수 있습니다 |
 | `/search` | 명령어 | 저장된 검색 결과를 둘러보고 삭제합니다 |
 
@@ -44,6 +44,8 @@ fetch_content({ url: "https://example.com/api/items.json", mode: "raw" })
 ```
 
 PDF는 URL이든 로컬 경로(`/`, `./`, `../`, `~/`, `file://`)든 본문을 마크다운으로 돌려줍니다. 앞 100쪽까지, 파일은 20MB까지 읽습니다. 결과 맨 위에 사본 경로가 붙고, 사본은 임시 폴더의 `pi-web-pdf`(macOS는 `$TMPDIR/pi-web-pdf`)에 저장됩니다. 같은 URL이나 경로를 다시 읽으면 같은 파일을 덮어씁니다. 글자 층이 없는 스캔 PDF는 OCR을 하지 않으므로 빈 본문 대신 에러를 돌려줍니다.
+
+YouTube URL을 `timestamp`·`frames` 없이 넣으면 자막 대본을 돌려줍니다. yt-dlp로 자막 목록을 읽고, 영상에서 말하는 언어의 업로드 자막, 그 언어의 음성 인식 자막(`xx-orig`), 업로드된 한국어·영어 자막 순으로 고릅니다. 기계 번역 자막은 YouTube가 HTTP 429로 막는 일이 많아 고르지 않습니다. 대본은 30초 남짓마다 `[m:ss]` 시각이 붙은 문단으로 묶이고, 맨 위에 제목·채널·길이·고른 자막이 붙습니다. 자막이 없는 영상(음악, 환경음 등)은 `timestamp`·`frames`를 쓰라는 에러를 돌려줍니다. 한 네트워크에서 자막을 짧은 시간에 많이 받으면 YouTube가 한동안 자막 요청을 429로 막고(yt-dlp로 받아도 같습니다), 연령 제한 영상은 로그인이 필요해 읽지 못합니다.
 
 YouTube·로컬 영상의 `timestamp`·`frames`는 그 시점의 화면을 JPEG로 돌려줍니다. YouTube는 스트림 주소를 ffmpeg로 직접 열면 403이 나므로, yt-dlp가 요청한 시점마다 1초 구간(720p 이하)을 받고 ffmpeg가 그 첫 프레임을 뽑습니다. 영상 정보를 읽는 데 3~5초, 구간을 받는 데 프레임 수에 따라 10~20초쯤 걸립니다.
 
@@ -123,5 +125,6 @@ Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운�
 - `get_search_content`에 `offset`/`limit`/`findText`/`findMode`를 추가했습니다(원본의 `content-find`). 검색 결과와 fetch 본문 모두에 적용되고, 원본의 research artifact 페이징과 검색 결과 페이지의 continuation 예산 계산은 가져오지 않았습니다.
 - Pi `codemode` 스크립트에 `web_search`·`fetch_content`의 구조화된 결과를 돌려줍니다(원본 0.37.0). 스크립트가 부른 `web_search`의 `includeContent`는 완료를 기다립니다. 원본의 `outputSchema`에 있던 `providers`, `mimeType`, `status` 필드는 이 fork에 해당 데이터가 없어 뺐고, MCP 서버 쪽 구조화 출력도 없습니다.
 - PDF 본문을 결과로 돌려주고 사본은 임시 폴더에 둡니다(원본 0.46.0). 로컬 PDF 경로도 읽습니다(원본 0.49.0). 원본의 Datalab·Gemini·자체 엔드포인트 PDF 엔진은 가져오지 않았고, 같은 출처의 사본은 새 파일을 만들지 않고 덮어씁니다.
+- YouTube 자막 대본은 원본처럼 Gemini에 맡기지 않고 yt-dlp가 알려 준 자막(json3)을 받아 만듭니다. 원본에 없는 기능입니다. YouTube 프레임도 원본과 달리 yt-dlp가 받은 구간에서 뽑습니다.
 - Gemini·Perplexity·브라우저 쿠키 기반 경로를 제거했습니다.
 - 라이선스는 원본 MIT 표기를 유지합니다. `LICENSE`를 참고하세요.

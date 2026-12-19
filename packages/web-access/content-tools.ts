@@ -43,7 +43,7 @@ export function registerContentTools(pi: ExtensionAPI): void {
 		name: "fetch_content",
 		label: "Fetch Content",
 		description:
-			'Extract text from web pages, GitHub, and PDFs (URL or local path). YouTube and local videos support frames only (timestamp/frames), not transcripts. Use mode: "raw" for the exact text body of an HTTP(S) URL (JSON, XML, plain text, source files) without readability extraction. Use get_search_content for full stored results.',
+			'Extract text from web pages, GitHub, and PDFs (URL or local path). YouTube URLs return the caption transcript with timestamps; YouTube and local videos also give frames (timestamp/frames). Use mode: "raw" for the exact text body of an HTTP(S) URL (JSON, XML, plain text, source files) without readability extraction. Use get_search_content for full stored results.',
 		parameters: Type.Object({
 			url: Type.Optional(Type.String({ description: "Single URL to fetch" })),
 			urls: Type.Optional(Type.Array(Type.String(), { description: "Multiple URLs (parallel)" })),

@@ -13,7 +13,7 @@ import { extractRSCContent } from "./rsc-extract.js";
 import { assertUrlAllowedByDomainPolicy, fetchRemoteUrl, validateRemoteUrl } from "./ssrf-protection.js";
 import { formatSeconds, localFilePath } from "./utils.js";
 import { extractVideoFrame, getLocalVideoDuration, isVideoFile } from "./video-extract.js";
-import { extractYouTubeFrames, getYouTubeInfo, isYouTubeURL } from "./youtube-extract.js";
+import { extractYouTubeFrames, extractYouTubeTranscript, getYouTubeInfo, isYouTubeURL } from "./youtube-extract.js";
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const CONCURRENT_LIMIT = 3;
@@ -435,13 +435,9 @@ export async function extractContent(
 		}
 	}
 
-	if (isYouTubeURL(url).isYouTube) {
-		return {
-			url,
-			title: "",
-			content: "",
-			error: "YouTube content analysis is unavailable. Use timestamp or frames to extract images.",
-		};
+	const youTube = isYouTubeURL(url);
+	if (youTube.isYouTube && youTube.videoId) {
+		return extractYouTubeTranscript(url, youTube.videoId, signal);
 	}
 
 	if (signal?.aborted) return abortedResult(url);

@@ -431,12 +431,99 @@ describe("YouTube frames", () => {
 	});
 });
 
-describe("video content without Gemini", () => {
-	it("explains how to extract images from a YouTube URL", async () => {
-		const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-		expect(result.error).toContain("Use timestamp or frames");
+describe("YouTube transcripts", () => {
+	it("returns the caption transcript of the spoken language with a header", async () => {
+		const requested: string[] = [];
+		const server = createServer((request, response) => {
+			requested.push(String(request.url));
+			response.setHeader("content-type", "application/json");
+			response.end(
+				JSON.stringify({
+					events: [
+						{ tStartMs: 0, segs: [{ utf8: "hello" }, { utf8: " everyone" }] },
+						{ tStartMs: 45_000, segs: [{ utf8: "second part" }] },
+					],
+				}),
+			);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
+		try {
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+			const base = `http://127.0.0.1:${address.port}`;
+			const fake = installFakeYtDlp(
+				dir,
+				{
+					title: "Talk title",
+					channel: "Talk channel",
+					duration: 75,
+					language: "ko",
+					subtitles: { live_chat: [{ ext: "json", url: `${base}/chat` }] },
+					automatic_captions: {
+						"en-orig": [{ ext: "json3", url: `${base}/en-orig` }],
+						"ko-orig": [{ ext: "json3", url: `${base}/ko-orig` }],
+					},
+				},
+				"",
+			);
+			try {
+				const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+				expect(result.error).toBeNull();
+				expect(result.title).toBe("Talk title");
+				expect(result.duration).toBe(75);
+				expect(requested).toEqual(["/ko-orig"]);
+				expect(result.content).toBe(
+					"# Talk title\n\n> Channel: Talk channel · Duration: 1:15 · Captions: ko-orig (speech recognition)\n" +
+						"> Source: https://www.youtube.com/watch?v=dQw4w9WgXcQ\n\n[0:00] hello everyone\n[0:45] second part",
+				);
+			} finally {
+				fake.restore();
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+		}
 	});
 
+	it("points to frames when a video has no captions", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
+		const fake = installFakeYtDlp(
+			dir,
+			{ title: "Rain sounds", duration: 3600, subtitles: {}, automatic_captions: {} },
+			"",
+		);
+		try {
+			const result = await extractContent("https://youtu.be/dQw4w9WgXcQ");
+			expect(result.error).toContain("no captions");
+			expect(result.error).toContain("timestamp or frames");
+			expect(result.title).toBe("Rain sounds");
+		} finally {
+			fake.restore();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("reports why yt-dlp could not read the video", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
+		const previousPath = process.env.PATH;
+		writeFileSync(
+			join(dir, "yt-dlp"),
+			"#!/bin/sh\necho 'ERROR: [youtube] x: Sign in to confirm your age.' >&2\nexit 1\n",
+			{ mode: 0o755 },
+		);
+		process.env.PATH = `${dir}:${previousPath}`;
+		try {
+			const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+			expect(result.error).toBe("Video is age-restricted and requires authentication");
+		} finally {
+			process.env.PATH = previousPath;
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("video content without Gemini", () => {
 	it("explains how to extract images from a local video", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "web-access-video-"));
 		try {
