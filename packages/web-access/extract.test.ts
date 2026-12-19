@@ -258,6 +258,96 @@ describe("inline data URI removal", () => {
 	});
 });
 
+describe("image URLs", () => {
+	const pixelPng = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+		"base64",
+	);
+
+	async function serve(contentType: string, body: Buffer | string, run: (url: string) => Promise<void>): Promise<void> {
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", contentType);
+			response.end(body);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+			await run(`http://127.0.0.1:${address.port}/assets/picture`);
+		} finally {
+			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+		}
+	}
+
+	it("returns a PNG as an image the model can see", async () => {
+		await serve("Image/PNG", pixelPng, async (url) => {
+			const result = await extractContent(url);
+			expect(result.error).toBeNull();
+			expect(result.title).toBe("picture");
+			expect(result.content).toBe("Image fetched (1×1, image/png)");
+			expect(result.thumbnail?.mimeType).toBe("image/png");
+			expect(
+				Buffer.from(result.thumbnail?.data ?? "", "base64")
+					.subarray(1, 4)
+					.toString(),
+			).toBe("PNG");
+		});
+	});
+
+	it.skipIf(!hasFfmpeg)("shrinks a large image to fit the model's 2000px limit", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-image-"));
+		try {
+			const file = join(dir, "wide.png");
+			execFileSync("ffmpeg", [
+				"-loglevel",
+				"error",
+				"-f",
+				"lavfi",
+				"-i",
+				"color=c=red:s=3000x1500",
+				"-frames:v",
+				"1",
+				"-y",
+				file,
+			]);
+			await serve("image/png", readFileSync(file), async (url) => {
+				const result = await extractContent(url);
+				expect(result.error).toBeNull();
+				expect(result.content).toMatch(/^Image fetched \(2000×1000, image\/(png|jpeg)\)$/);
+				expect(result.thumbnail?.data.length).toBeGreaterThan(0);
+			});
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("returns SVG markup as text", async () => {
+		const svg =
+			'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><title>Logo</title><rect width="10" height="10"/></svg>';
+		await serve("image/svg+xml", svg, async (url) => {
+			const result = await extractContent(url);
+			expect(result.error).toBeNull();
+			expect(result.content).toBe(svg);
+			expect(result.thumbnail).toBeUndefined();
+		});
+	});
+
+	it("names the image types it cannot show", async () => {
+		await serve("image/avif", Buffer.from("not really avif"), async (url) => {
+			const result = await extractContent(url);
+			expect(result.error).toContain("Unsupported image type: image/avif");
+			expect(result.thumbnail).toBeUndefined();
+		});
+	});
+
+	it("reports an image that cannot be decoded", async () => {
+		await serve("image/png", Buffer.from("definitely not a png"), async (url) => {
+			const result = await extractContent(url);
+			expect(result.error).toContain("Could not decode image");
+		});
+	});
+});
+
 /** A one-page PDF; `null` leaves the page without a text layer, like a scanned image. */
 function makePdf(pageText: string | null): Buffer {
 	const stream = pageText === null ? "q Q" : `BT /F1 24 Tf 72 720 Td (${pageText}) Tj ET`;

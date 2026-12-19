@@ -17,7 +17,7 @@ pi install npm:@ryan_nookpi/pi-extension-web-access
 | 이름 | 종류 | 설명 |
 |---|---|---|
 | `web_search` | 도구 | Exa 또는 Codex 구독 OpenAI로 검색합니다(`provider`). `queries`로 여러 검색을 한 번에 보내고, `includeContent`로 본문을 백그라운드에서 받아둘 수 있습니다. `category`(`news`, `research paper`, `pdf`, `github` 등)로 Exa 결과 종류를 좁힐 수 있습니다 |
-| `fetch_content` | 도구 | 웹 페이지(서버가 마크다운을 주면 그대로 사용), PDF(URL·로컬 경로), GitHub 저장소·PR·이슈, YouTube 자막에서 텍스트를 추출하고, YouTube·로컬 영상에서는 프레임 이미지를 뽑습니다. `mode: "raw"`를 주면 HTTP(S) 응답 본문을 가공 없이 돌려줍니다 |
+| `fetch_content` | 도구 | 웹 페이지(서버가 마크다운을 주면 그대로 사용), PDF(URL·로컬 경로), GitHub 저장소·PR·이슈, YouTube 자막에서 텍스트를 추출하고, 이미지 URL은 이미지로, YouTube·로컬 영상은 프레임 이미지로 돌려줍니다. `mode: "raw"`를 주면 HTTP(S) 응답 본문을 가공 없이 돌려줍니다 |
 | `get_search_content` | 도구 | 이전 `web_search`·`fetch_content` 결과의 본문을 다시 가져옵니다. `offset`/`limit`로 잘라 읽거나 `findText`로 일치 구절만 찾을 수 있습니다 |
 | `/search` | 명령어 | 저장된 검색 결과를 둘러보고 삭제합니다 |
 
@@ -42,6 +42,8 @@ OpenAI 검색은 Pi `/login`으로 로그인한 Codex(ChatGPT 구독) 자격이 
 ```
 fetch_content({ url: "https://example.com/api/items.json", mode: "raw" })
 ```
+
+이미지 URL(PNG, JPEG, WebP, GIF)은 모델이 볼 수 있는 이미지로 돌려줍니다. 한 변이 2000px를 넘으면 Pi의 이미지 축소 기능으로 줄이고, 파일은 20MB까지 받습니다. 이미지는 URL 하나만 fetch할 때 결과에 붙고, 여러 URL을 함께 fetch하면 목록에 크기만 적힙니다. SVG는 마크업을 텍스트로 돌려주고, AVIF 같은 다른 이미지 형식은 에러입니다.
 
 PDF는 URL이든 로컬 경로(`/`, `./`, `../`, `~/`, `file://`)든 본문을 마크다운으로 돌려줍니다. 앞 100쪽까지, 파일은 20MB까지 읽습니다. 결과 맨 위에 사본 경로가 붙고, 사본은 임시 폴더의 `pi-web-pdf`(macOS는 `$TMPDIR/pi-web-pdf`)에 저장됩니다. 같은 URL이나 경로를 다시 읽으면 같은 파일을 덮어씁니다. 글자 층이 없는 스캔 PDF는 OCR을 하지 않으므로 빈 본문 대신 에러를 돌려줍니다.
 
@@ -126,5 +128,6 @@ Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운�
 - Pi `codemode` 스크립트에 `web_search`·`fetch_content`의 구조화된 결과를 돌려줍니다(원본 0.37.0). 스크립트가 부른 `web_search`의 `includeContent`는 완료를 기다립니다. 원본의 `outputSchema`에 있던 `providers`, `mimeType`, `status` 필드는 이 fork에 해당 데이터가 없어 뺐고, MCP 서버 쪽 구조화 출력도 없습니다.
 - PDF 본문을 결과로 돌려주고 사본은 임시 폴더에 둡니다(원본 0.46.0). 로컬 PDF 경로도 읽습니다(원본 0.49.0). 원본의 Datalab·Gemini·자체 엔드포인트 PDF 엔진은 가져오지 않았고, 같은 출처의 사본은 새 파일을 만들지 않고 덮어씁니다.
 - YouTube 자막 대본은 원본처럼 Gemini에 맡기지 않고 yt-dlp가 알려 준 자막(json3)을 받아 만듭니다. 원본에 없는 기능입니다. YouTube 프레임도 원본과 달리 yt-dlp가 받은 구간에서 뽑습니다.
+- 이미지 URL을 이미지로 돌려줍니다(원본 0.46.0 무렵). 원본의 `image.enabled` 설정은 두지 않았고, SVG는 텍스트로 돌려줍니다. 대소문자가 섞인 Content-Type(`Image/PNG`)도 같은 형식으로 봅니다(원본 0.46.0).
 - Gemini·Perplexity·브라우저 쿠키 기반 경로를 제거했습니다.
 - 라이선스는 원본 MIT 표기를 유지합니다. `LICENSE`를 참고하세요.

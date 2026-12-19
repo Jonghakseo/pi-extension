@@ -181,9 +181,12 @@ export function registerContentTools(pi: ExtensionAPI): void {
 
 			// Multi-URL: existing behavior (summary + responseId)
 			let output = "## Fetched URLs\n\n";
-			for (const { url, title, content, error } of fetchResults) {
+			for (const { url, title, content, error, thumbnail, frames } of fetchResults) {
 				if (error) {
 					output += `- ${url}: Error - ${error}\n`;
+				} else if (thumbnail || frames?.length) {
+					// Images are only attached to single-URL results.
+					output += `- ${title || url}: ${content} (fetch this URL alone to see the image)\n`;
 				} else {
 					output += `- ${title || url} (${content.length} chars)\n`;
 				}

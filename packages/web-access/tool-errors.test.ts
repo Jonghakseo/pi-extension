@@ -94,6 +94,29 @@ describe("fetch_content error flag", () => {
 		const result = await fetch_content.execute("1", { url: "https://a.test" });
 		expect(result.isError).toBeUndefined();
 	});
+
+	const picture = {
+		url: "https://a.test/cat.png",
+		title: "cat.png",
+		content: "Image fetched (4×3, image/png)",
+		error: null,
+		thumbnail: { data: "iVBORw0K", mimeType: "image/png" },
+	};
+
+	it("attaches a fetched image to a single-URL result", async () => {
+		fetchMock.mockResolvedValue([picture] as never);
+		const result = await fetch_content.execute("1", { url: picture.url });
+		expect(result.content[0]).toEqual({ type: "image", data: "iVBORw0K", mimeType: "image/png" });
+	});
+
+	it("says how to see an image fetched among several URLs", async () => {
+		fetchMock.mockResolvedValue([picture, page("https://b.test")] as never);
+		const result = await fetch_content.execute("1", { urls: [picture.url, "https://b.test"] });
+		expect(result.content.every((block) => block.type === "text")).toBe(true);
+		expect(result.content[0].text).toContain(
+			"- cat.png: Image fetched (4×3, image/png) (fetch this URL alone to see the image)",
+		);
+	});
 });
 
 describe("get_search_content error flag", () => {

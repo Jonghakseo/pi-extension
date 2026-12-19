@@ -18,11 +18,18 @@ import { extractYouTubeFrames, extractYouTubeTranscript, getYouTubeInfo, isYouTu
 const DEFAULT_TIMEOUT_MS = 30000;
 const CONCURRENT_LIMIT = 3;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+// Image types the model accepts; Pi's resizeImage shrinks them to fit its limits.
+const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_IMAGE_SIDE = 2000;
 
 // "Blocked" and "Hostname not allowed" come from the SSRF guard and domain policy.
 // A hosted fallback would fetch the same target, so they must not be retried.
 const NON_RECOVERABLE_ERRORS = [
 	"Unsupported content type",
+	"Unsupported image type",
+	"Could not decode image",
+	"Image fetch failed",
 	"Response too large",
 	"Blocked ",
 	"Hostname not allowed",
@@ -540,6 +547,16 @@ function isTextContentType(contentType: string): boolean {
 }
 
 async function readTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+	const buffer = await readBytesWithLimit(response, maxBytes);
+	const charset = response.headers.get("content-type")?.match(/charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
+	try {
+		return new TextDecoder(charset || "utf-8").decode(buffer);
+	} catch {
+		return new TextDecoder("utf-8").decode(buffer);
+	}
+}
+
+async function readBytesWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
 	const tooLarge = () => new Error(`Response too large (${Math.round(maxBytes / 1024 / 1024)}MB)`);
 	const reader = response.body?.getReader();
 	let buffer: Uint8Array;
@@ -571,12 +588,21 @@ async function readTextWithLimit(response: Response, maxBytes: number): Promise<
 			offset += chunk.byteLength;
 		}
 	}
-	const charset = response.headers.get("content-type")?.match(/charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
-	try {
-		return new TextDecoder(charset || "utf-8").decode(buffer);
-	} catch {
-		return new TextDecoder("utf-8").decode(buffer);
-	}
+	return buffer;
+}
+
+async function imageResult(url: string, bytes: Uint8Array, mimeType: string): Promise<ExtractedContent> {
+	// Pi provides the resizer; it is loaded on first use, like Pi does for its own image reads.
+	const { resizeImage } = await import("@earendil-works/pi-coding-agent");
+	const resized = await resizeImage(bytes, mimeType, { maxWidth: MAX_IMAGE_SIDE, maxHeight: MAX_IMAGE_SIDE });
+	if (!resized) return { url, title: "", content: "", error: `Could not decode image: ${mimeType}` };
+	return {
+		url,
+		title: new URL(url).pathname.split("/").pop() || url,
+		content: `Image fetched (${resized.width}×${resized.height}, ${resized.mimeType})`,
+		error: null,
+		thumbnail: { data: resized.data, mimeType: resized.mimeType },
+	};
 }
 
 // mode: "raw" returns the server's own text body untouched. It asks for the
@@ -700,8 +726,10 @@ async function extractViaHttp(
 
 		const contentLengthHeader = response.headers.get("content-length");
 		const contentType = response.headers.get("content-type") || "";
-		const isPDFContent = isPDF(url, contentType);
-		const maxResponseSize = isPDFContent ? MAX_PDF_BYTES : 5 * 1024 * 1024;
+		const mimeType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+		const isPDFContent = isPDF(url, mimeType);
+		const isImage = SUPPORTED_IMAGE_TYPES.has(mimeType);
+		const maxResponseSize = isPDFContent ? MAX_PDF_BYTES : isImage ? MAX_IMAGE_BYTES : 5 * 1024 * 1024;
 		if (contentLengthHeader) {
 			const contentLength = parseInt(contentLengthHeader, 10);
 			if (contentLength > maxResponseSize) {
@@ -718,7 +746,8 @@ async function extractViaHttp(
 
 		if (isPDFContent) {
 			try {
-				const buffer = await response.arrayBuffer();
+				const bytes = await readBytesWithLimit(response, MAX_PDF_BYTES);
+				const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 				const result = await extractPDFToMarkdown(buffer, url);
 				activityMonitor.logComplete(activityId, response.status);
 				return { url, title: result.title, content: pdfContent(result.outputPath, result.content), error: null };
@@ -729,29 +758,56 @@ async function extractViaHttp(
 			}
 		}
 
-		if (
-			contentType.includes("application/octet-stream") ||
-			contentType.includes("image/") ||
-			contentType.includes("audio/") ||
-			contentType.includes("video/") ||
-			contentType.includes("application/zip")
-		) {
+		if (isImage) {
+			try {
+				const result = await imageResult(
+					response.url || url,
+					await readBytesWithLimit(response, MAX_IMAGE_BYTES),
+					mimeType,
+				);
+				activityMonitor.logComplete(activityId, response.status);
+				return { ...result, url };
+			} catch (err) {
+				const message = errorMessage(err);
+				activityMonitor.logError(activityId, message);
+				return { url, title: "", content: "", error: `Image fetch failed: ${message}` };
+			}
+		}
+
+		// SVG is XML text, so it falls through to the text path below.
+		if (mimeType.startsWith("image/") && mimeType !== "image/svg+xml") {
 			activityMonitor.logComplete(activityId, response.status);
+			await response.body?.cancel().catch(() => {});
 			return {
 				url,
 				title: "",
 				content: "",
-				error: `Unsupported content type: ${contentType.split(";")[0]}`,
+				error: `Unsupported image type: ${mimeType}. PNG, JPEG, WebP and GIF are returned as images, SVG as text.`,
+			};
+		}
+
+		if (
+			mimeType === "application/octet-stream" ||
+			mimeType.startsWith("audio/") ||
+			mimeType.startsWith("video/") ||
+			mimeType === "application/zip"
+		) {
+			activityMonitor.logComplete(activityId, response.status);
+			await response.body?.cancel().catch(() => {});
+			return {
+				url,
+				title: "",
+				content: "",
+				error: `Unsupported content type: ${mimeType}`,
 			};
 		}
 
 		const text = await response.text();
-		const isHTML = contentType.includes("text/html") || contentType.includes("application/xhtml+xml");
+		const isHTML = mimeType === "text/html" || mimeType === "application/xhtml+xml";
 
 		if (!isHTML) {
 			activityMonitor.logComplete(activityId, response.status);
 			const title = extractTextTitle(text, url);
-			const mimeType = contentType.split(";")[0].trim().toLowerCase();
 			const isMarkdown = mimeType === "text/markdown" || mimeType === "text/x-markdown";
 			if (!isMarkdown || !preferMarkdown || text.trim().length >= MIN_USEFUL_CONTENT) {
 				return { url, title, content: text, error: null };
