@@ -33,6 +33,7 @@
 	},
 	"dependencies": {
 		"@mozilla/readability": "^0.6.0",
+		"defuddle": "0.19.13",
 		"linkedom": "^0.16.11",
 		"p-limit": "^6.2.0",
 		"turndown": "^7.2.2",

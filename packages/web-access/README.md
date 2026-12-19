@@ -43,6 +43,8 @@ OpenAI 검색은 Pi `/login`으로 로그인한 Codex(ChatGPT 구독) 자격이 
 fetch_content({ url: "https://example.com/api/items.json", mode: "raw" })
 ```
 
+HTML 페이지는 Readability로 본문을 고릅니다. Readability가 뽑은 글자가 화면에 보이는 글자의 절반이 안 되면(목록·상품 페이지에서 소개 문단이나 장바구니만 잡는 경우) [Defuddle](https://github.com/kepano/defuddle)로 다시 뽑아 1.5배 이상 많을 때 그 결과를 씁니다. Readability가 아무것도 못 뽑거나 500자 미만일 때도 Jina Reader로 넘기기 전에 Defuddle을 먼저 시도합니다. 원본 이슈 #673의 예시 페이지에서는 6개 중 4개가 본문을 되찾았고(Flutter 위젯 목록 1,164→11,311자 등), 일반 글·문서 11개는 결과가 그대로였습니다.
+
 이미지 URL(PNG, JPEG, WebP, GIF)은 모델이 볼 수 있는 이미지로 돌려줍니다. 한 변이 2000px를 넘으면 Pi의 이미지 축소 기능으로 줄이고, 파일은 20MB까지 받습니다. 이미지는 URL 하나만 fetch할 때 결과에 붙고, 여러 URL을 함께 fetch하면 목록에 크기만 적힙니다. SVG는 마크업을 텍스트로 돌려주고, AVIF 같은 다른 이미지 형식은 에러입니다.
 
 PDF는 URL이든 로컬 경로(`/`, `./`, `../`, `~/`, `file://`)든 본문을 마크다운으로 돌려줍니다. 앞 100쪽까지, 파일은 20MB까지 읽습니다. 결과 맨 위에 사본 경로가 붙고, 사본은 임시 폴더의 `pi-web-pdf`(macOS는 `$TMPDIR/pi-web-pdf`)에 저장됩니다. 같은 URL이나 경로를 다시 읽으면 같은 파일을 덮어씁니다. 글자 층이 없는 스캔 PDF는 OCR을 하지 않으므로 빈 본문 대신 에러를 돌려줍니다.
@@ -133,5 +135,6 @@ Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운�
 - YouTube 자막 대본은 원본처럼 Gemini에 맡기지 않고 yt-dlp가 알려 준 자막(json3)을 받아 만듭니다. 원본에 없는 기능입니다. YouTube 프레임도 원본과 달리 yt-dlp가 받은 구간에서 뽑습니다.
 - 이미지 URL을 이미지로 돌려줍니다(원본 0.46.0 무렵). 원본의 `image.enabled` 설정은 두지 않았고, SVG는 텍스트로 돌려줍니다. 대소문자가 섞인 Content-Type(`Image/PNG`)도 같은 형식으로 봅니다(원본 0.46.0).
 - `fetchContent.curl`을 추가했습니다(원본 0.46.0). 원본은 curl을 첫 시도로 쓰지만 여기서는 Node fetch가 실패했을 때의 두 번째 시도로만 씁니다. Node로 읽히던 페이지(예: NCBI PMC)가 curl에서는 봇 검사 페이지를 받는 일이 있어서입니다. 프록시와 `auth` 프로필이 없어 관련 처리는 가져오지 않았습니다.
+- Readability가 페이지 일부만 잡았을 때 Defuddle로 보완합니다(원본 0.48.0, 같은 기준값). 원본은 Defuddle 0.19.3을, 여기서는 0.19.13을 씁니다. 0.19.13에서는 GitHub Trending처럼 필터 목록만 더 붙던 페이지가 Readability 결과로 남습니다.
 - Gemini·Perplexity·브라우저 쿠키 기반 경로를 제거했습니다.
 - 라이선스는 원본 MIT 표기를 유지합니다. `LICENSE`를 참고하세요.

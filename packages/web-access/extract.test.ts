@@ -120,6 +120,54 @@ describe("markdown-first content negotiation", () => {
 	});
 });
 
+describe("pages Readability only partly extracts", () => {
+	// The widget cards are links, so Readability's link-density rule drops them and keeps only the intro.
+	const cards = Array.from(
+		{ length: 24 },
+		(_, i) =>
+			`<a class="card" href="/widgets/w${i}"><div><h3>Widget ${i}</h3><p>Widget ${i} is a clickable block that starts an action such as sending a message or sharing a file.</p></div></a>`,
+	).join("\n");
+	const page = (main: string) =>
+		`<!doctype html><html><head><title>Widget catalog</title></head><body><header><nav><a href="/">Home</a></nav></header><main>${main}</main><footer><a href="/privacy">Privacy</a></footer></body></html>`;
+
+	async function extractServed(html: string) {
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html");
+			response.end(html);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+			return await extractContent(`http://127.0.0.1:${address.port}/catalog`);
+		} finally {
+			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+		}
+	}
+
+	it("recovers the catalog when Readability keeps only the intro of a large page", async () => {
+		const intro = "This catalog lists every widget in the toolkit, grouped by what it does. ".repeat(8);
+		const result = await extractServed(page(`<h1>Widget catalog</h1><p>${intro}</p><div class="grid">${cards}</div>`));
+		expect(result.error).toBeNull();
+		expect(result.title).toBe("Widget catalog");
+		expect(result.content).toContain("This catalog lists every widget");
+		expect(result.content).toContain("Widget 0 is a clickable block");
+		expect(result.content).toContain("Widget 23 is a clickable block");
+	});
+
+	it("turns a too-short Readability result into the full page instead of an error", async () => {
+		// Readability keeps only the <article> (about 300 characters), under the 500-character floor.
+		const intro =
+			"Buttons, chips, cards, dialogs, menus, sliders, switches, tabs, and text fields, grouped by purpose. ".repeat(3);
+		const result = await extractServed(
+			page(`<article><h1>Widget catalog</h1><p>${intro}</p></article><div class="grid">${cards}</div>`),
+		);
+		expect(result.error).toBeNull();
+		expect(result.content).toContain("Buttons, chips, cards");
+		expect(result.content).toContain("Widget 23 is a clickable block");
+	});
+});
+
 describe("fetch mode raw", () => {
 	async function withServer(
 		handler: Parameters<typeof createServer>[1],

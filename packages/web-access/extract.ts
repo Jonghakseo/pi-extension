@@ -23,6 +23,13 @@ const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // Image types the model accepts; Pi's resizeImage shrinks them to fit its limits.
 const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const MAX_IMAGE_SIDE = 2000;
+// Readability can keep one block of a page (a catalog's intro, a product page's cart drawer) and
+// still pass the length floor. Defuddle runs when Readability's text covers under half of the
+// page's visible text, and replaces it only with at least 1.5 times as much text. Upstream measured
+// these on its issue #673 pages (coverage <= 0.25, gain >= 1.9) and on ordinary articles and docs
+// (coverage >= 0.55, gain <= 1.2).
+const DEFUDDLE_COVERAGE = 0.5;
+const DEFUDDLE_MIN_GAIN = 1.5;
 
 // "Blocked" and "Hostname not allowed" come from the SSRF guard and domain policy.
 // A hosted fallback would fetch the same target, so they must not be retried.
@@ -513,6 +520,47 @@ function pdfContent(outputPath: string, markdown: string): string {
 	return `PDF extracted and saved to: ${outputPath}\n\n${markdown}`;
 }
 
+/** Defuddle's markdown for the page, or null when it fails or finds nothing. */
+async function extractWithDefuddle(html: string, url: string): Promise<{ title: string; content: string } | null> {
+	try {
+		const { Defuddle } = await import("defuddle/node");
+		const { document } = parseHTML(html);
+		Object.defineProperty(document, "location", { value: new URL(url), configurable: true });
+		// Defuddle reports parse problems with console.error, which would print over Pi's UI. With
+		// useAsync: false it parses before returning, so only that synchronous call is silenced.
+		// biome-ignore lint/suspicious/noConsole: saved only to restore it after silencing Defuddle.
+		const originalError = console.error;
+		console.error = () => {};
+		let pending: ReturnType<typeof Defuddle>;
+		try {
+			pending = Defuddle(document as unknown as Document, url, { markdown: true, useAsync: false });
+		} finally {
+			console.error = originalError;
+		}
+		const result = await pending;
+		const content = typeof result.content === "string" ? result.content.trim() : "";
+		return content ? { title: result.title ?? "", content } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Characters of text a reader sees, without scripts, styles and templates. */
+function visibleTextLength(html: string): number {
+	const { document } = parseHTML(html);
+	for (const node of document.querySelectorAll("script, style, noscript, template")) node.remove();
+	return (document.body?.textContent ?? "").replace(/\s+/g, " ").trim().length;
+}
+
+/** Markdown length as text, without image markup and link targets, so long URLs do not count as content. */
+function markdownTextLength(markdown: string): number {
+	return markdown
+		.replace(/\]\([^)\s]*\)?/g, "]")
+		.replace(/!\[[^\]]*\]?/g, "")
+		.replace(/\s+/g, " ")
+		.trim().length;
+}
+
 function isLikelyJSRendered(html: string): boolean {
 	// Extract body content
 	const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
@@ -852,7 +900,11 @@ async function extractViaHttp(
 				return { url, title: rscResult.title, content: rscResult.content, error: null };
 			}
 
+			const defuddled = await extractWithDefuddle(text, url);
 			activityMonitor.logComplete(activityId, response.status);
+			if (defuddled && defuddled.content.length >= MIN_USEFUL_CONTENT) {
+				return { url, title: defuddled.title, content: defuddled.content, error: null };
+			}
 
 			// Provide more specific error message
 			const jsRendered = isLikelyJSRendered(text);
@@ -872,6 +924,10 @@ async function extractViaHttp(
 		activityMonitor.logComplete(activityId, response.status);
 
 		if (markdown.length < MIN_USEFUL_CONTENT) {
+			const defuddled = await extractWithDefuddle(text, url);
+			if (defuddled && defuddled.content.length >= MIN_USEFUL_CONTENT) {
+				return { url, title: article.title || defuddled.title, content: defuddled.content, error: null };
+			}
 			return {
 				url,
 				title: article.title || "",
@@ -880,6 +936,14 @@ async function extractViaHttp(
 					? "Page appears to be JavaScript-rendered (content loads dynamically)"
 					: "Extracted content appears incomplete",
 			};
+		}
+
+		const extractedText = markdownTextLength(markdown);
+		if (extractedText < visibleTextLength(text) * DEFUDDLE_COVERAGE) {
+			const defuddled = await extractWithDefuddle(text, url);
+			if (defuddled && markdownTextLength(defuddled.content) >= extractedText * DEFUDDLE_MIN_GAIN) {
+				return { url, title: article.title || defuddled.title, content: defuddled.content, error: null };
+			}
 		}
 
 		return { url, title: article.title || "", content: markdown, error: null };
