@@ -87,7 +87,8 @@ get_search_content({ responseId: "abc123", urlIndex: 0, findText: ["timeout", "r
   "githubPrIssue": { "enabled": true },
   "video": { "enabled": true, "maxSizeMB": 50 },
   "fetchContent": {
-    "domainPolicy": { "allow": ["example.com"], "deny": ["blocked.example.com"] }
+    "domainPolicy": { "allow": ["example.com"], "deny": ["blocked.example.com"] },
+    "curl": "curl_chrome146"
   },
   "ssrf": { "allowRanges": ["198.18.0.0/15"] },
   "shortcuts": { "activity": "ctrl+shift+w" }
@@ -99,6 +100,8 @@ get_search_content({ responseId: "abc123", urlIndex: 0, findText: ["timeout", "r
 로컬 개발 서버(`http://localhost:3000` 등)와 사설망 URL은 기본으로 막힙니다. 열려면 `ssrf.allowRanges`에 해당 대역을 넣습니다. 루프백은 `"127.0.0.0/8"`(또는 `"::1/128"`)이고, 이 대역이 들어 있으면 `localhost`와 `*.localhost`의 하드 차단이 풀립니다. 사설망은 `"10.0.0.0/8"`, `"192.168.0.0/16"` 같은 CIDR을 적습니다. 차단 에러 메시지에도 같은 방법이 안내됩니다. 예외로 열린 내부 주소는 Jina Reader 폴백으로 보내지 않습니다. `ssrf.allowRanges`로 연 대역(예: fake-IP 프록시의 `198.18.0.0/15`)으로 해석되는 호스트도 같은 이유로 Jina Reader 폴백을 쓰지 않습니다. `localhost`/`*.localhost`는 DNS로 풀린 주소가 허용 대역에 실제로 속할 때만 열립니다(`::1/128`만 허용했는데 IPv4로 풀리면 막힘). `ssrf`와 `fetchContent.domainPolicy` 설정은 프로세스 단위로 캐시되므로 수정한 뒤에는 Pi를 재시작(또는 `/reload`)해야 반영됩니다.
 
 `fetchContent.domainPolicy`는 선택 사항이고 생략하면 꺼집니다. 호스트 이름은 자기 자신과 서브도메인에 모두 매치되며, 두 목록에 다 걸리면 `deny`가 이깁니다. `allow`가 비어 있지 않으면 거기에 없는 호스트는 거부합니다. GitHub·YouTube처럼 별도 처리하는 URL과 redirect 대상에도 적용하고, 로컬 파일 경로는 대상이 아닙니다. 막힌 URL은 Jina Reader 폴백으로도 보내지 않습니다. 설정이 잘못되면 fetch를 허용하지 않고 에러를 돌려줍니다.
+
+`fetchContent.curl`은 선택 사항이고 생략하면 꺼집니다. 설정하면 Node fetch로 페이지를 읽지 못했을 때(403, 봇 검사 페이지, 빈 본문 등) 이 명령으로 한 번 더 읽고, 그래도 안 되면 Jina Reader로 넘어갑니다. [curl-impersonate](https://github.com/lexiforest/curl-impersonate)의 `curl_chrome146`처럼 Chrome과 같은 방식으로 TLS 연결을 여는 명령을 쓰라고 만든 설정입니다(`brew install curl-impersonate`). 문자열이면 명령 하나, 배열이면 명령과 인자입니다(예: `["curl-impersonate", "--impersonate", "chrome146"]`). 이 경로에서는 확장의 User-Agent를 보내지 않아 명령이 흉내 내는 브라우저의 User-Agent가 쓰이고, redirect는 curl이 따라가지 않고 확장이 hop마다 SSRF 가드와 도메인 정책을 다시 검사합니다. 프록시 환경 변수는 쓰지 않습니다. 둘 다 실패하면 에러에 `(curl: ...)`로 curl 쪽 사유가 붙습니다. `mode: "raw"`는 Node fetch만 씁니다. 봇 차단이 많은 페이지 70개로 시험했을 때 직접 읽은 페이지가 21개에서 35~36개로 늘었고, 그중 19개를 설정 전후로 비교하니 성공이 10개에서 17개로, 걸린 시간 합계가 89초에서 21초로 줄었습니다.
 
 Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운은 `~/.pi/web-access/state.json`에 있습니다. PDF 사본은 임시 폴더의 `pi-web-pdf`에 저장됩니다.
 
@@ -129,5 +132,6 @@ Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운�
 - PDF 본문을 결과로 돌려주고 사본은 임시 폴더에 둡니다(원본 0.46.0). 로컬 PDF 경로도 읽습니다(원본 0.49.0). 원본의 Datalab·Gemini·자체 엔드포인트 PDF 엔진은 가져오지 않았고, 같은 출처의 사본은 새 파일을 만들지 않고 덮어씁니다.
 - YouTube 자막 대본은 원본처럼 Gemini에 맡기지 않고 yt-dlp가 알려 준 자막(json3)을 받아 만듭니다. 원본에 없는 기능입니다. YouTube 프레임도 원본과 달리 yt-dlp가 받은 구간에서 뽑습니다.
 - 이미지 URL을 이미지로 돌려줍니다(원본 0.46.0 무렵). 원본의 `image.enabled` 설정은 두지 않았고, SVG는 텍스트로 돌려줍니다. 대소문자가 섞인 Content-Type(`Image/PNG`)도 같은 형식으로 봅니다(원본 0.46.0).
+- `fetchContent.curl`을 추가했습니다(원본 0.46.0). 원본은 curl을 첫 시도로 쓰지만 여기서는 Node fetch가 실패했을 때의 두 번째 시도로만 씁니다. Node로 읽히던 페이지(예: NCBI PMC)가 curl에서는 봇 검사 페이지를 받는 일이 있어서입니다. 프록시와 `auth` 프로필이 없어 관련 처리는 가져오지 않았습니다.
 - Gemini·Perplexity·브라우저 쿠키 기반 경로를 제거했습니다.
 - 라이선스는 원본 MIT 표기를 유지합니다. `LICENSE`를 참고하세요.

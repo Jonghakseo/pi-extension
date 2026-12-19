@@ -30,7 +30,7 @@ export interface WebSearchConfig {
 		enabled?: unknown;
 	};
 	githubPrIssue?: { enabled?: unknown };
-	fetchContent?: { domainPolicy?: unknown };
+	fetchContent?: { domainPolicy?: unknown; curl?: unknown };
 	ssrf?: { allowRanges?: unknown };
 }
 

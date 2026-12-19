@@ -5,6 +5,7 @@ import { parseHTML } from "linkedom";
 import pLimit from "p-limit";
 import TurndownService from "turndown";
 import { activityMonitor } from "./activity.js";
+import { createCurlFetch, loadCurlCommand } from "./curl-transport.js";
 import { sanitizeExtractedContents } from "./data-uri-sanitize.js";
 import { extractGitHub } from "./github-extract.js";
 import { extractGitHubIssuePr } from "./github-issue-pr.js";
@@ -449,11 +450,27 @@ export async function extractContent(
 
 	if (signal?.aborted) return abortedResult(url);
 
-	const httpResult = await extractViaHttp(url, signal, options);
+	let httpResult = await extractViaHttp(url, signal, options);
 
 	if (signal?.aborted) return abortedResult(url);
 	if (!httpResult.error) return httpResult;
 	if (NON_RECOVERABLE_ERRORS.some((prefix) => httpResult.error?.startsWith(prefix))) return httpResult;
+
+	// fetchContent.curl: a second direct attempt that connects the way a browser does.
+	let curlCommand: string[] | null;
+	try {
+		curlCommand = loadCurlCommand();
+	} catch (err) {
+		return { url, title: "", content: "", error: errorMessage(err) };
+	}
+	if (curlCommand) {
+		const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+		const curlFetch = createCurlFetch(curlCommand, timeoutMs, MAX_PDF_BYTES);
+		const curlResult = await extractViaHttp(url, signal, options, true, curlFetch);
+		if (signal?.aborted) return abortedResult(url);
+		if (!curlResult.error) return curlResult;
+		httpResult = { ...httpResult, error: `${httpResult.error} (curl: ${curlResult.error})` };
+	}
 
 	// Jina fetches the target from its own network, so only hand it URLs that are
 	// public. ssrf.allowRanges exempts internal addresses for direct fetches, but
@@ -687,6 +704,7 @@ async function extractViaHttp(
 	signal?: AbortSignal,
 	options?: ExtractOptions,
 	preferMarkdown = true,
+	fetchImpl?: typeof fetch,
 ): Promise<ExtractedContent> {
 	const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const activityId = activityMonitor.logStart({ type: "fetch", url });
@@ -698,20 +716,24 @@ async function extractViaHttp(
 	signal?.addEventListener("abort", onAbort);
 
 	try {
-		const response = await fetchRemoteUrl(url, {
-			signal: controller.signal,
-			headers: {
-				"User-Agent": BROWSER_USER_AGENT,
-				Accept: preferMarkdown ? MARKDOWN_FIRST_ACCEPT : BROWSER_ACCEPT,
-				"Accept-Language": "en-US,en;q=0.9",
-				"Cache-Control": "no-cache",
-				"Sec-Fetch-Dest": "document",
-				"Sec-Fetch-Mode": "navigate",
-				"Sec-Fetch-Site": "none",
-				"Sec-Fetch-User": "?1",
-				"Upgrade-Insecure-Requests": "1",
+		const response = await fetchRemoteUrl(
+			url,
+			{
+				signal: controller.signal,
+				headers: {
+					"User-Agent": BROWSER_USER_AGENT,
+					Accept: preferMarkdown ? MARKDOWN_FIRST_ACCEPT : BROWSER_ACCEPT,
+					"Accept-Language": "en-US,en;q=0.9",
+					"Cache-Control": "no-cache",
+					"Sec-Fetch-Dest": "document",
+					"Sec-Fetch-Mode": "navigate",
+					"Sec-Fetch-Site": "none",
+					"Sec-Fetch-User": "?1",
+					"Upgrade-Insecure-Requests": "1",
+				},
 			},
-		});
+			{ fetch: fetchImpl },
+		);
 
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => {});
@@ -814,7 +836,7 @@ async function extractViaHttp(
 			}
 			// Very short negotiated markdown is often a stub. Ask again the way a
 			// browser would; the markdown only fills in when that attempt has nothing.
-			const normal = await extractViaHttp(url, signal, options, false);
+			const normal = await extractViaHttp(url, signal, options, false, fetchImpl);
 			if (signal?.aborted || normal.content.trim()) return normal;
 			return { url, title, content: text, error: "Extracted content appears incomplete" };
 		}

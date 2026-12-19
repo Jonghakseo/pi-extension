@@ -1,0 +1,189 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setConfigPathForTests } from "./config.js";
+import { createCurlFetch } from "./curl-transport.js";
+import { extractContent } from "./extract.js";
+
+const ARTICLE = `<html><body><article><h1>Real page</h1>${"<p>Paragraph that only the browser-like fetch receives.</p>".repeat(20)}</article></body></html>`;
+
+let dir: string;
+let configPath: string;
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "web-access-curl-"));
+	configPath = join(dir, "web-search.json");
+});
+
+afterEach(() => {
+	setConfigPathForTests(null);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+function useConfig(fetchContent: Record<string, unknown> | undefined): void {
+	writeFileSync(configPath, JSON.stringify({ ssrf: { allowRanges: ["127.0.0.0/8"] }, fetchContent }));
+	setConfigPathForTests(configPath);
+}
+
+/** A stand-in for curl-impersonate: logs its arguments and writes the response files it was given. */
+function fakeCurl(head: string, body = "", exitCode = 0): { command: string; log: string } {
+	const command = join(dir, "fake-curl");
+	const log = join(dir, "calls.log");
+	writeFileSync(join(dir, "head.txt"), head);
+	writeFileSync(join(dir, "body.txt"), body);
+	writeFileSync(
+		command,
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "${log}"
+if [ ${exitCode} -ne 0 ]; then echo "curl: (7) Failed to connect" >&2; exit ${exitCode}; fi
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dump-header) cp "${join(dir, "head.txt")}" "$2"; shift 2;;
+    --output) cp "${join(dir, "body.txt")}" "$2"; shift 2;;
+    *) shift;;
+  esac
+done
+`,
+		{ mode: 0o755 },
+	);
+	return { command, log };
+}
+
+async function withServer(handler: RequestListener, run: (base: string) => Promise<void>): Promise<void> {
+	const server = createServer(handler);
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const address = server.address();
+		if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+		await run(`http://127.0.0.1:${address.port}`);
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+	}
+}
+
+const forbidden: RequestListener = (_request, response) => {
+	response.statusCode = 403;
+	response.end("blocked");
+};
+
+describe("fetchContent.curl second attempt", () => {
+	it("reads a page through the configured command after Node's fetch was refused", async () => {
+		const curl = fakeCurl(
+			"HTTP/2 200\r\ncontent-type: text/html; charset=utf-8\r\ncontent-encoding: br\r\n\r\n",
+			ARTICLE,
+		);
+		useConfig({ curl: [curl.command, "--impersonate", "chrome146"] });
+		await withServer(forbidden, async (base) => {
+			const result = await extractContent(`${base}/page`);
+			expect(result.error).toBeNull();
+			expect(result.content).toContain("Paragraph that only the browser-like fetch receives.");
+			const calls = readFileSync(curl.log, "utf8").trim().split("\n");
+			expect(calls).toHaveLength(1);
+			expect(calls[0].startsWith("--impersonate chrome146 --silent")).toBe(true);
+			expect(calls[0]).toContain("--no-location");
+			expect(calls[0].toLowerCase()).not.toContain("user-agent");
+			expect(calls[0].endsWith(`${base}/page`)).toBe(true);
+		});
+	});
+
+	it("does not run the command when Node's fetch reads the page", async () => {
+		const curl = fakeCurl("HTTP/1.1 500 Internal Server Error\r\n\r\n");
+		useConfig({ curl: curl.command });
+		await withServer(
+			(_request, response) => {
+				response.setHeader("content-type", "text/html");
+				response.end(ARTICLE);
+			},
+			async (base) => {
+				const result = await extractContent(`${base}/page`);
+				expect(result.error).toBeNull();
+				expect(existsSync(curl.log)).toBe(false);
+			},
+		);
+	});
+
+	it("does not run any command when the setting is absent", async () => {
+		const curl = fakeCurl("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\n\r\n", ARTICLE);
+		useConfig(undefined);
+		await withServer(forbidden, async (base) => {
+			const result = await extractContent(`${base}/page`);
+			expect(result.error).toBe("HTTP 403: Forbidden");
+			expect(existsSync(curl.log)).toBe(false);
+		});
+	});
+
+	it("keeps Node's error and adds curl's when both attempts fail", async () => {
+		const curl = fakeCurl("", "", 7);
+		useConfig({ curl: curl.command });
+		await withServer(forbidden, async (base) => {
+			const result = await extractContent(`${base}/page`);
+			expect(result.error).toBe("HTTP 403: Forbidden (curl: curl failed (exit 7): curl: (7) Failed to connect)");
+		});
+	});
+
+	it("checks a redirect that curl returns before following it", async () => {
+		const curl = fakeCurl("HTTP/1.1 302 Found\r\nlocation: http://169.254.169.254/latest/meta-data\r\n\r\n");
+		useConfig({ curl: curl.command });
+		await withServer(forbidden, async (base) => {
+			const result = await extractContent(`${base}/page`);
+			expect(result.error).toContain("(curl: Blocked");
+			expect(readFileSync(curl.log, "utf8").trim().split("\n")).toHaveLength(1);
+		});
+	});
+
+	it("names a command that cannot be found", async () => {
+		useConfig({ curl: join(dir, "missing-curl") });
+		await withServer(forbidden, async (base) => {
+			const result = await extractContent(`${base}/page`);
+			expect(result.error).toContain(`fetchContent.curl command not found: ${join(dir, "missing-curl")}`);
+		});
+	});
+
+	it("rejects a setting that is not a command", async () => {
+		useConfig({ curl: 42 });
+		await withServer(forbidden, async (base) => {
+			const result = await extractContent(`${base}/page`);
+			expect(result.error).toContain("fetchContent.curl must be a command");
+		});
+	});
+});
+
+describe.skipIf(Boolean(spawnSync("curl", ["--version"]).error))("createCurlFetch with the system curl", () => {
+	it("returns the status, headers and body, and hands a redirect back instead of following it", async () => {
+		const seen: IncomingHttpHeaders[] = [];
+		await withServer(
+			(request, response) => {
+				seen.push(request.headers);
+				if (request.url === "/moved") {
+					response.statusCode = 301;
+					response.setHeader("location", "/elsewhere");
+					response.end();
+					return;
+				}
+				response.setHeader("content-type", "text/plain; charset=utf-8");
+				response.setHeader("x-test", "yes");
+				response.end("hello from curl");
+			},
+			async (base) => {
+				const curlFetch = createCurlFetch(["curl"], 5000, 1024 * 1024);
+				const ok = await curlFetch(`${base}/text`, {
+					headers: { Accept: "text/plain", "User-Agent": "extension-agent" },
+				});
+				expect(ok.status).toBe(200);
+				expect(ok.headers.get("x-test")).toBe("yes");
+				expect(await ok.text()).toBe("hello from curl");
+				expect(seen[0].accept).toBe("text/plain");
+				expect(seen[0]["user-agent"]).not.toBe("extension-agent");
+
+				const moved = await curlFetch(`${base}/moved`);
+				expect(moved.status).toBe(301);
+				expect(moved.headers.get("location")).toBe("/elsewhere");
+				expect(seen).toHaveLength(2);
+			},
+		);
+	});
+});
