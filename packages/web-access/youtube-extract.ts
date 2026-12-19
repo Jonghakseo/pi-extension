@@ -72,11 +72,20 @@ function mapYtDlpError(err: unknown): string {
 	if (isTimeoutError(err)) return "yt-dlp timed out fetching the video";
 	const lower = stderr.toLowerCase();
 	if (lower.includes("private")) return "Video is private or unavailable";
+	// "Sign in to confirm you're not a bot" is YouTube's rate limit, not an age check.
+	if (lower.includes("not a bot")) {
+		return "YouTube asked to confirm this is not a bot (the network is rate-limited or blocked); try again later";
+	}
 	if (lower.includes("sign in")) return "Video is age-restricted and requires authentication";
-	if (lower.includes("not available") || lower.includes("unavailable")) {
+	// Only yt-dlp's wording for the video itself; "Service Unavailable" or a missing format are other failures.
+	if (
+		/video unavailable|this video is (?:no longer )?(?:unavailable|not available)|not available in your country|has been removed/i.test(
+			stderr,
+		)
+	) {
 		return "Video is unavailable in your region or has been removed";
 	}
-	if (/\blive (stream|event)\b|\bis live\b|premieres? in\b/i.test(stderr)) {
+	if (/\blive (stream|event)\b|\bis live\b|\bpremieres? (in|will begin)\b/i.test(stderr)) {
 		return "This is a live stream or premiere; yt-dlp cannot read it until it has ended";
 	}
 	const snippet = trimErrorText(stderr || message);

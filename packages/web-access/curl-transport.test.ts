@@ -29,7 +29,7 @@ function useConfig(fetchContent: Record<string, unknown> | undefined): void {
 }
 
 /** A stand-in for curl-impersonate: logs its arguments and writes the response files it was given. */
-function fakeCurl(head: string, body = "", exitCode = 0): { command: string; log: string } {
+function fakeCurl(head: string, body: string | Buffer = "", exitCode = 0): { command: string; log: string } {
 	const command = join(dir, "fake-curl");
 	const log = join(dir, "calls.log");
 	writeFileSync(join(dir, "head.txt"), head);
@@ -67,12 +67,22 @@ async function withServer(handler: RequestListener, run: (base: string) => Promi
 
 /** A one-page PDF whose page has no text layer, like a scanned image. */
 function scannedPdf(): Buffer {
-	const stream = "q Q";
+	return onePagePdf(null);
+}
+
+/** A one-page PDF with `pageText` on its page. */
+function textPdf(pageText: string): Buffer {
+	return onePagePdf(pageText);
+}
+
+function onePagePdf(pageText: string | null): Buffer {
+	const stream = pageText === null ? "q Q" : `BT /F1 24 Tf 72 720 Td (${pageText}) Tj ET`;
 	const objects = [
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
 		`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 	];
 	let pdf = "%PDF-1.4\n";
 	const offsets: number[] = [];
@@ -176,6 +186,59 @@ describe("fetchContent.curl second attempt", () => {
 			async (base) => {
 				const result = await extractContent(`${base}/scan.pdf`);
 				expect(result.error).toContain("no extractable text");
+				expect(existsSync(curl.log)).toBe(false);
+			},
+		);
+	});
+
+	it("retries through curl when a .pdf URL answers with a page instead of a PDF", async () => {
+		const curl = fakeCurl("HTTP/1.1 200 OK\r\ncontent-type: application/pdf\r\n\r\n", textPdf("Paper body text"));
+		useConfig({ curl: curl.command });
+		let saved = "";
+		try {
+			await withServer(
+				(_request, response) => {
+					response.setHeader("content-type", "text/html");
+					response.end("<html><body>Checking your browser...</body></html>");
+				},
+				async (base) => {
+					const result = await extractContent(`${base}/doc.pdf`);
+					expect(result.error).toBeNull();
+					expect(result.content).toContain("Paper body text");
+					saved = result.content.match(/^PDF extracted and saved to: (.+\.md)$/m)?.[1] ?? "";
+					expect(existsSync(curl.log)).toBe(true);
+				},
+			);
+		} finally {
+			if (saved) rmSync(saved, { force: true });
+		}
+	});
+
+	it("keeps the PDF size limit final when the body is larger than the limit without a length", async () => {
+		const curl = fakeCurl("HTTP/1.1 200 OK\r\ncontent-type: application/pdf\r\n\r\n");
+		useConfig({ curl: curl.command });
+		await withServer(
+			(_request, response) => {
+				response.on("error", () => {});
+				response.setHeader("content-type", "application/pdf");
+				const chunk = Buffer.alloc(1024 * 1024, 0x20);
+				response.write("%PDF-1.4\n");
+				let sent = 0;
+				const send = () => {
+					while (sent < 21 && !response.destroyed) {
+						sent++;
+						if (!response.write(chunk)) {
+							response.once("drain", send);
+							return;
+						}
+					}
+					response.end();
+				};
+				send();
+			},
+			async (base) => {
+				const result = await extractContent(`${base}/big.pdf`);
+				expect(result.error).toBe("Response too large (20MB)");
 				expect(existsSync(curl.log)).toBe(false);
 			},
 		);

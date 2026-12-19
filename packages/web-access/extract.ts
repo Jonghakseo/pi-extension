@@ -1,5 +1,5 @@
 import { readFile, realpath, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import pLimit from "p-limit";
@@ -512,7 +512,9 @@ async function extractLocalPdf(url: string, resolvedPath: string): Promise<Extra
 		}
 		const buffer = await readFile(path);
 		const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
-		const result = await extractPDFToMarkdown(bytes, path);
+		// The title falls back to the name the caller used, not the link target's.
+		const fallbackTitle = basename(resolvedPath).replace(/\.pdf$/i, "");
+		const result = await extractPDFToMarkdown(bytes, path, { fallbackTitle });
 		return { url, title: result.title, content: pdfContent(result.outputPath, result.content), error: null };
 	} catch (err) {
 		return { url, title: "", content: "", error: `PDF extraction failed: ${errorMessage(err)}` };
@@ -643,6 +645,11 @@ async function readTextWithLimit(response: Response, maxBytes: number): Promise<
 	} catch {
 		return new TextDecoder("utf-8").decode(buffer);
 	}
+}
+
+/** PDF readers accept the `%PDF-` header anywhere in the first 1024 bytes, after stray leading bytes. */
+function hasPdfSignature(bytes: Uint8Array): boolean {
+	return new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-");
 }
 
 async function readBytesWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
@@ -844,8 +851,23 @@ async function extractViaHttp(
 		}
 
 		if (isPDFContent) {
+			let bytes: Uint8Array;
 			try {
-				const bytes = await readBytesWithLimit(response, MAX_PDF_BYTES);
+				bytes = await readBytesWithLimit(response, MAX_PDF_BYTES);
+			} catch (err) {
+				const message = errorMessage(err);
+				activityMonitor.logError(activityId, message);
+				// Left unwrapped so the size limit stays a non-recoverable error; an interrupted download may succeed through curl.
+				if (message.startsWith("Response too large")) return { url, title: "", content: "", error: message };
+				return { url, title: "", content: "", error: `PDF download failed: ${message}` };
+			}
+			// A `.pdf` URL can answer with a bot check page; curl or Jina may still get the PDF.
+			if (!hasPdfSignature(bytes)) {
+				const error = `Expected a PDF but received ${mimeType || "unknown content"}`;
+				activityMonitor.logError(activityId, error);
+				return { url, title: "", content: "", error };
+			}
+			try {
 				const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 				const result = await extractPDFToMarkdown(buffer, url);
 				activityMonitor.logComplete(activityId, response.status);
@@ -853,8 +875,6 @@ async function extractViaHttp(
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				activityMonitor.logError(activityId, message);
-				// Left unwrapped so the size limit stays a non-recoverable error.
-				if (message.startsWith("Response too large")) return { url, title: "", content: "", error: message };
 				return { url, title: "", content: "", error: `PDF extraction failed: ${message}` };
 			}
 		}

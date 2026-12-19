@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -11,7 +12,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { setConfigPathForTests } from "./config.js";
@@ -532,6 +533,26 @@ describe("PDF extraction", () => {
 		}
 	});
 
+	it("reads a PDF whose header comes after a few stray bytes", async () => {
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "application/pdf");
+			response.end(Buffer.concat([Buffer.from("\r\n\r\n"), makePdf("Header after stray bytes")]));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		let saved = "";
+		try {
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+			const result = await extractContent(`http://127.0.0.1:${address.port}/files/stray.pdf`);
+			expect(result.error).toBeNull();
+			expect(result.content).toContain("Header after stray bytes");
+			saved = savedPdfPath(result.content);
+		} finally {
+			if (saved) rmSync(saved, { force: true });
+			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+		}
+	});
+
 	it("reads a local PDF from a path or a file URL", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "web-access-pdf-"));
 		const saved: string[] = [];
@@ -587,6 +608,100 @@ describe("PDF extraction", () => {
 			if (previous === undefined) delete process.env.TMPDIR;
 			else process.env.TMPDIR = previous;
 			rmSync(temp, { recursive: true, force: true });
+		}
+	});
+
+	it("tightens a copy folder and copy left readable by an earlier version", async () => {
+		const temp = mkdtempSync(join(tmpdir(), "web-access-tmpdir-"));
+		const previous = process.env.TMPDIR;
+		try {
+			const file = join(temp, "old.pdf");
+			writeFileSync(file, makePdf("Old body text"));
+			process.env.TMPDIR = temp;
+			const first = await extractContent(file);
+			expect(first.error).toBeNull();
+			const saved = savedPdfPath(first.content);
+			expect(saved.startsWith(`${join(temp, "pi-web-pdf")}/`)).toBe(true);
+			chmodSync(join(temp, "pi-web-pdf"), 0o755);
+			chmodSync(saved, 0o644);
+			const second = await extractContent(file);
+			expect(savedPdfPath(second.content)).toBe(saved);
+			expect(statSync(join(temp, "pi-web-pdf")).mode & 0o777).toBe(0o700);
+			expect(statSync(saved).mode & 0o777).toBe(0o600);
+		} finally {
+			if (previous === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = previous;
+			rmSync(temp, { recursive: true, force: true });
+		}
+	});
+
+	it("makes one private copy folder for overlapping extractions when pi-web-pdf is a link", async () => {
+		const temp = mkdtempSync(join(tmpdir(), "web-access-tmpdir-"));
+		const previous = process.env.TMPDIR;
+		try {
+			const target = join(temp, "elsewhere");
+			mkdirSync(target);
+			symlinkSync(target, join(temp, "pi-web-pdf"));
+			const files = ["one", "two", "three"].map((name) => {
+				const file = join(temp, `${name}.pdf`);
+				writeFileSync(file, makePdf(`Body of ${name}`));
+				return file;
+			});
+			process.env.TMPDIR = temp;
+			const results = await Promise.all(files.map((file) => extractContent(file)));
+			const dirs = results.map((result) => {
+				expect(result.error).toBeNull();
+				return dirname(savedPdfPath(result.content));
+			});
+			expect(new Set(dirs).size).toBe(1);
+			expect(dirs[0]).not.toBe(join(temp, "pi-web-pdf"));
+			expect(readdirSync(target)).toEqual([]);
+		} finally {
+			if (previous === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = previous;
+			rmSync(temp, { recursive: true, force: true });
+		}
+	});
+
+	it("does not save into a shared pi-web-pdf folder owned by someone else", async () => {
+		const temp = mkdtempSync(join(tmpdir(), "web-access-tmpdir-"));
+		const previous = process.env.TMPDIR;
+		const uid = process.getuid?.() ?? 0;
+		const getuid = vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
+		try {
+			const file = join(temp, "shared.pdf");
+			writeFileSync(file, makePdf("Shared body text"));
+			process.env.TMPDIR = temp;
+			const result = await extractContent(file);
+			expect(result.error).toBeNull();
+			expect(savedPdfPath(result.content).startsWith(`${join(temp, "pi-web-pdf")}/`)).toBe(false);
+		} finally {
+			getuid.mockRestore();
+			if (previous === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = previous;
+			rmSync(temp, { recursive: true, force: true });
+		}
+	});
+
+	it("titles a PDF reached through a file link after the link and keeps one copy", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-pdf-"));
+		const saved: string[] = [];
+		try {
+			const real = join(dir, "a1b2c3.pdf");
+			writeFileSync(real, makePdf("Linked file body"));
+			const link = join(dir, "nice-name.pdf");
+			symlinkSync(real, link);
+			const viaLink = await extractContent(link);
+			expect(viaLink.error).toBeNull();
+			expect(viaLink.title).toBe("nice-name");
+			saved.push(savedPdfPath(viaLink.content));
+			const direct = await extractContent(real);
+			expect(direct.error).toBeNull();
+			saved.push(savedPdfPath(direct.content));
+			expect(saved[1]).toBe(saved[0]);
+		} finally {
+			for (const path of saved) rmSync(path, { force: true });
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
@@ -824,10 +939,27 @@ describe("YouTube transcripts", () => {
 			"ERROR: [youtube] x: Video unavailable. This video is unavailable",
 			"Video is unavailable in your region or has been removed",
 		],
+		[
+			"ERROR: [youtube] x: HTTP Error 503: Service Unavailable",
+			"yt-dlp failed: ERROR: [youtube] x: HTTP Error 503: Service Unavailable",
+		],
+		[
+			"ERROR: [youtube] x: Requested format is not available",
+			"yt-dlp failed: ERROR: [youtube] x: Requested format is not available",
+		],
+		[
+			"ERROR: [youtube] x: Sign in to confirm you're not a bot",
+			"YouTube asked to confirm this is not a bot (the network is rate-limited or blocked); try again later",
+		],
+		[
+			"ERROR: [youtube] x: Premiere will begin shortly",
+			"This is a live stream or premiere; yt-dlp cannot read it until it has ended",
+		],
 	])("maps the yt-dlp error %j", async (stderr, expected) => {
 		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
 		const previousPath = process.env.PATH;
-		writeFileSync(join(dir, "yt-dlp"), `#!/bin/sh\necho '${stderr}' >&2\nexit 1\n`, { mode: 0o755 });
+		const quoted = stderr.replaceAll("'", "'\\''");
+		writeFileSync(join(dir, "yt-dlp"), `#!/bin/sh\necho '${quoted}' >&2\nexit 1\n`, { mode: 0o755 });
 		process.env.PATH = `${dir}:${previousPath}`;
 		try {
 			const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");

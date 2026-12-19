@@ -15,6 +15,8 @@ vi.mock("defuddle/node", () => ({
 		console.error("Error converting HTML to Markdown:", new Error("boom"));
 		// biome-ignore lint/suspicious/noConsole: stands in for Defuddle's own logging.
 		console.log("Problematic content:", "<div>...");
+		// biome-ignore lint/suspicious/noConsole: stands in for Defuddle's own logging.
+		console.warn("Defuddle warning");
 		return {
 			title: "",
 			content: `Partial conversion completed with errors. Original HTML:\n\n\`\`\`html\n<div>${"x".repeat(5000)}</div>\n\`\`\``,
@@ -50,6 +52,7 @@ describe("Defuddle markdown conversion failure", () => {
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 		try {
 			const address = server.address();
 			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
@@ -64,11 +67,13 @@ describe("Defuddle markdown conversion failure", () => {
 			await Promise.all([extractContent(url), extractContent(url), extractContent(url)]);
 			expect(errorSpy).not.toHaveBeenCalled();
 			expect(logSpy).not.toHaveBeenCalled();
+			expect(warnSpy).not.toHaveBeenCalled();
 			// biome-ignore lint/suspicious/noConsole: checks that the console was handed back after Defuddle.
-			expect([console.error, console.log]).toEqual([errorSpy, logSpy]);
+			expect([console.error, console.log, console.warn]).toEqual([errorSpy, logSpy, warnSpy]);
 		} finally {
 			errorSpy.mockRestore();
 			logSpy.mockRestore();
+			warnSpy.mockRestore();
 			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 		}
 	});

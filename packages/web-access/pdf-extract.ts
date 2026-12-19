@@ -6,7 +6,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { getDocumentProxy } from "unpdf";
@@ -24,6 +24,8 @@ export interface PDFExtractOptions {
 	maxPages?: number;
 	outputDir?: string;
 	filename?: string;
+	/** Title shown when the PDF has none, before the one derived from `url`. The copy is still named from `url`. */
+	fallbackTitle?: string;
 }
 
 const DEFAULT_MAX_PAGES = 100;
@@ -63,7 +65,8 @@ export async function extractPDFToMarkdown(
 	const pdf = await getDocumentProxy(new Uint8Array(buffer));
 	const meta = await readMeta(pdf);
 
-	const title = meta.title || extractTitleFromURL(url);
+	const sourceTitle = meta.title || extractTitleFromURL(url);
+	const title = meta.title || options.fallbackTitle || sourceTitle;
 	const pagesToExtract = Math.min(pdf.numPages, safeMaxPages);
 	const truncated = pdf.numPages > safeMaxPages;
 
@@ -88,8 +91,10 @@ export async function extractPDFToMarkdown(
 	const outputDir = options.outputDir ?? (await defaultOutputDir());
 	await mkdir(outputDir, { recursive: true });
 	const sourceHash = createHash("sha256").update(url).digest("hex").slice(0, 8);
-	const outputPath = join(outputDir, filename ?? `${sanitizeFilename(title)}-${sourceHash}.md`);
+	const outputPath = join(outputDir, filename ?? `${sanitizeFilename(sourceTitle)}-${sourceHash}.md`);
 	await writeFile(outputPath, content, { encoding: "utf-8", mode: 0o600 });
+	// `mode` applies only to a new file; a copy written by an earlier version keeps its old mode.
+	await chmod(outputPath, 0o600);
 
 	return {
 		title,
@@ -100,7 +105,7 @@ export async function extractPDFToMarkdown(
 	};
 }
 
-let privateOutputDir: string | null = null;
+let privateOutputDir: Promise<string> | null = null;
 
 /** True when `dir` is a real directory (not a link) owned by the current user. */
 async function isOwnDirectory(dir: string): Promise<boolean> {
@@ -112,15 +117,23 @@ async function isOwnDirectory(dir: string): Promise<boolean> {
 /**
  * `pi-web-pdf` in the temp folder. The temp folder can be shared with other users (Linux /tmp), so
  * when that name is a link or someone else's folder, the copies go to a private folder made once
- * for this process instead.
+ * for this process instead. Overlapping extractions share the one private folder.
  */
 async function defaultOutputDir(): Promise<string> {
 	const shared = join(tmpdir(), "pi-web-pdf");
 	await mkdir(shared, { recursive: true, mode: 0o700 }).catch(() => {});
-	if (await isOwnDirectory(shared)) return shared;
-	if (!privateOutputDir || !(await isOwnDirectory(privateOutputDir))) {
-		privateOutputDir = await mkdtemp(join(tmpdir(), "pi-web-pdf-"));
+	if (await isOwnDirectory(shared)) {
+		// `mode` applies only to a new folder; one made by an earlier version may be readable by others.
+		await chmod(shared, 0o700).catch(() => {});
+		return shared;
 	}
+	const pending = privateOutputDir;
+	if (pending) {
+		const dir = await pending.catch(() => null);
+		if (dir && (await isOwnDirectory(dir))) return dir;
+		if (privateOutputDir === pending) privateOutputDir = null;
+	}
+	privateOutputDir ??= mkdtemp(join(tmpdir(), "pi-web-pdf-"));
 	return privateOutputDir;
 }
 
