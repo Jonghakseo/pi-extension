@@ -1,9 +1,22 @@
-import { execFileSync } from "node:child_process";
-import type { FrameResult, VideoFrame } from "./extract.js";
-import { formatSeconds, isTimeoutError, mapFfmpegError, readExecError, trimErrorText } from "./utils.js";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { VideoFrame } from "./extract.js";
+import { formatSeconds, isTimeoutError, readExecError, trimErrorText } from "./utils.js";
+import { extractVideoFrame } from "./video-extract.js";
+
+const execFileAsync = promisify(execFile);
 
 const YOUTUBE_REGEX =
 	/(?:(?:www\.|m\.)?youtube\.com\/(?:watch\?.*v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
+
+const INFO_TIMEOUT_MS = 60_000;
+const SECTION_TIMEOUT_BASE_MS = 60_000;
+const SECTION_TIMEOUT_PER_FRAME_MS = 15_000;
+// Frames only need a legible picture; a short 720p (or smaller) video-only section downloads quickly.
+const FRAME_FORMAT = "bv*[height<=720]/bv*/b";
 
 export function isYouTubeURL(url: string): { isYouTube: boolean; videoId: string | null } {
 	try {
@@ -18,13 +31,20 @@ export function isYouTubeURL(url: string): { isYouTube: boolean; videoId: string
 	return { isYouTube: true, videoId: match[1] };
 }
 
-type StreamInfo = { streamUrl: string; duration: number | null };
-type StreamResult = StreamInfo | { error: string };
+/** What `yt-dlp -J` reports about a video, reduced to the fields this extension reads. */
+export interface YouTubeInfo {
+	title: string;
+	duration: number | null;
+}
+
+function watchUrl(videoId: string): string {
+	return `https://www.youtube.com/watch?v=${videoId}`;
+}
 
 function mapYtDlpError(err: unknown): string {
 	const { code, stderr, message } = readExecError(err);
 	if (code === "ENOENT") return "yt-dlp is not installed. Install with: brew install yt-dlp";
-	if (isTimeoutError(err)) return "yt-dlp timed out fetching video info";
+	if (isTimeoutError(err)) return "yt-dlp timed out fetching the video";
 	const lower = stderr.toLowerCase();
 	if (lower.includes("private")) return "Video is private or unavailable";
 	if (lower.includes("sign in")) return "Video is age-restricted and requires authentication";
@@ -34,64 +54,81 @@ function mapYtDlpError(err: unknown): string {
 	return snippet ? `yt-dlp failed: ${snippet}` : "yt-dlp failed";
 }
 
-export async function getYouTubeStreamInfo(videoId: string): Promise<StreamResult> {
+async function runYtDlp(args: string[], timeout: number, signal?: AbortSignal): Promise<string> {
+	const { stdout } = await execFileAsync("yt-dlp", args, {
+		timeout,
+		signal,
+		encoding: "utf-8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	return stdout;
+}
+
+export async function getYouTubeInfo(videoId: string, signal?: AbortSignal): Promise<YouTubeInfo | { error: string }> {
+	let stdout: string;
 	try {
-		const output = execFileSync("yt-dlp", ["--print", "duration", "-g", `https://www.youtube.com/watch?v=${videoId}`], {
-			timeout: 15000,
-			encoding: "utf-8",
-			stdio: ["pipe", "pipe", "pipe"],
-		}).trim();
-		const lines = output.split(/\r?\n/);
-		const rawDuration = lines[0]?.trim();
-		const streamUrl = lines[1]?.trim();
-		if (!streamUrl) return { error: "yt-dlp failed: missing stream URL" };
-		const parsedDuration = rawDuration && rawDuration !== "NA" ? Number.parseFloat(rawDuration) : NaN;
-		const duration = Number.isFinite(parsedDuration) ? parsedDuration : null;
-		return { streamUrl, duration };
+		stdout = await runYtDlp(["-J", "--no-warnings", "--no-playlist", watchUrl(videoId)], INFO_TIMEOUT_MS, signal);
 	} catch (err) {
 		return { error: mapYtDlpError(err) };
 	}
-}
-
-async function extractFrameFromStream(streamUrl: string, seconds: number): Promise<FrameResult> {
+	let raw: unknown;
 	try {
-		const buffer = execFileSync(
-			"ffmpeg",
-			["-ss", String(seconds), "-i", streamUrl, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
-			{ maxBuffer: 5 * 1024 * 1024, timeout: 30000, stdio: ["pipe", "pipe", "pipe"] },
-		);
-		if (buffer.length === 0) return { error: "ffmpeg failed: empty output" };
-		return { data: buffer.toString("base64"), mimeType: "image/jpeg" };
-	} catch (err) {
-		return { error: mapFfmpegError(err) };
+		raw = JSON.parse(stdout);
+	} catch {
+		return { error: "yt-dlp failed: video info is not valid JSON" };
 	}
+	if (!raw || typeof raw !== "object") return { error: "yt-dlp failed: video info is not an object" };
+	const info = raw as { title?: unknown; duration?: unknown };
+	return {
+		title: typeof info.title === "string" ? info.title : "",
+		duration: typeof info.duration === "number" && Number.isFinite(info.duration) ? info.duration : null,
+	};
 }
 
-export async function extractYouTubeFrame(
-	videoId: string,
-	seconds: number,
-	streamInfo?: StreamInfo,
-): Promise<FrameResult> {
-	const info = streamInfo ?? (await getYouTubeStreamInfo(videoId));
-	if ("error" in info) return info;
-	return extractFrameFromStream(info.streamUrl, seconds);
-}
-
+/**
+ * Frames come from one-second sections that yt-dlp downloads itself, not from a
+ * stream URL handed to ffmpeg: YouTube answers 403 to stream URLs fetched outside
+ * yt-dlp. One yt-dlp run downloads every section; ffmpeg then reads each section's
+ * first frame, which is the frame at the requested time.
+ */
 export async function extractYouTubeFrames(
 	videoId: string,
 	timestamps: number[],
-	streamInfo?: StreamInfo,
-): Promise<{ frames: VideoFrame[]; duration: number | null; error: string | null }> {
-	const info = streamInfo ?? (await getYouTubeStreamInfo(videoId));
-	if ("error" in info) return { frames: [], duration: null, error: info.error };
-	const results = await Promise.all(
-		timestamps.map(async (t) => {
-			const frame = await extractFrameFromStream(info.streamUrl, t);
-			if ("error" in frame) return { error: frame.error };
-			return { ...frame, timestamp: formatSeconds(t) };
-		}),
-	);
-	const frames = results.filter((f): f is VideoFrame => "data" in f);
-	const errorResult = results.find((f): f is { error: string } => "error" in f);
-	return { frames, duration: info.duration, error: frames.length === 0 && errorResult ? errorResult.error : null };
+	duration: number | null,
+	signal?: AbortSignal,
+): Promise<{ frames: VideoFrame[]; error: string | null }> {
+	// A section must start before the end, or yt-dlp writes nothing for it.
+	const starts = timestamps.map((t) => (duration !== null ? Math.max(0, Math.min(t, Math.floor(duration) - 1)) : t));
+	const dir = await mkdtemp(join(tmpdir(), "pi-yt-frames-"));
+	try {
+		const args = ["-q", "--no-warnings", "--no-playlist", "-f", FRAME_FORMAT];
+		for (const start of new Set(starts)) args.push("--download-sections", `*${start}-${start + 1}`);
+		args.push("-o", join(dir, "section-%(section_start)s.%(ext)s"), watchUrl(videoId));
+		try {
+			await runYtDlp(args, SECTION_TIMEOUT_BASE_MS + SECTION_TIMEOUT_PER_FRAME_MS * starts.length, signal);
+		} catch (err) {
+			return { frames: [], error: mapYtDlpError(err) };
+		}
+
+		const files = new Map<number, string>();
+		for (const name of await readdir(dir)) {
+			const match = name.match(/^section-(\d+(?:\.\d+)?)\./);
+			if (match) files.set(Math.round(Number(match[1])), join(dir, name));
+		}
+
+		const frames: VideoFrame[] = [];
+		let firstError: string | null = null;
+		for (const start of starts) {
+			const file = files.get(start);
+			const frame = file ? await extractVideoFrame(file, 0) : { error: "yt-dlp wrote no section for this time" };
+			if ("error" in frame) {
+				firstError ??= frame.error;
+				continue;
+			}
+			frames.push({ ...frame, timestamp: formatSeconds(start) });
+		}
+		return { frames, error: frames.length === 0 ? firstError : null };
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 }

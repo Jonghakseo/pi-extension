@@ -354,6 +354,83 @@ describe("PDF extraction", () => {
 	});
 });
 
+const hasFfmpeg = !(spawnSync("ffmpeg", ["-version"]).error || spawnSync("ffprobe", ["-version"]).error);
+
+/**
+ * Puts a fake `yt-dlp` first on PATH. `-J` prints `info`; a download writes a copy of
+ * `clip` for each requested section, the way yt-dlp names sections with %(section_start)s.
+ * Every invocation's arguments are appended to the returned log file, one call per line.
+ */
+function installFakeYtDlp(dir: string, info: object, clip: string): { log: string; restore: () => void } {
+	const log = join(dir, "calls.log");
+	const script = `#!/bin/sh
+echo "$*" >> "${log}"
+if [ "$1" = "-J" ]; then cat "${join(dir, "info.json")}"; exit 0; fi
+out=""; sections=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --download-sections) sections="$sections $2"; shift 2;;
+    -o) out="$2"; shift 2;;
+    *) shift;;
+  esac
+done
+for s in $sections; do
+  start=$(echo "$s" | sed 's/^\\*//; s/-.*//')
+  cp "${clip}" "$(echo "$out" | sed "s/%(section_start)s/$start/; s/%(ext)s/mp4/")"
+done
+`;
+	writeFileSync(join(dir, "info.json"), JSON.stringify(info));
+	writeFileSync(join(dir, "yt-dlp"), script, { mode: 0o755 });
+	const previousPath = process.env.PATH;
+	process.env.PATH = `${dir}:${previousPath}`;
+	return {
+		log,
+		restore: () => {
+			process.env.PATH = previousPath;
+		},
+	};
+}
+
+describe("YouTube frames", () => {
+	it.skipIf(!hasFfmpeg)("downloads one-second sections with yt-dlp and returns their first frames", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-frames-"));
+		const clip = join(dir, "clip.mp4");
+		execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=16x16:d=1", "-y", clip]);
+		const fake = installFakeYtDlp(dir, { title: "Fake video", duration: 120 }, clip);
+		try {
+			const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ", undefined, {
+				timestamp: "0:30-0:40",
+				frames: 3,
+			});
+			expect(result.error).toBeNull();
+			expect(result.frames?.map((frame) => frame.timestamp)).toEqual(["0:30", "0:35", "0:40"]);
+			expect(result.frames?.every((frame) => frame.mimeType === "image/jpeg" && /^\/9j\//.test(frame.data))).toBe(true);
+			const download = readFileSync(fake.log, "utf8")
+				.split("\n")
+				.find((line) => line.includes("--download-sections"));
+			expect(download).toContain("--download-sections *30-31 --download-sections *35-36 --download-sections *40-41");
+		} finally {
+			fake.restore();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it.skipIf(!hasFfmpeg)("moves a frame requested at the very end inside the video", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-frames-"));
+		const clip = join(dir, "clip.mp4");
+		execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=16x16:d=1", "-y", clip]);
+		const fake = installFakeYtDlp(dir, { title: "Fake video", duration: 61.4 }, clip);
+		try {
+			const result = await extractContent("https://youtu.be/dQw4w9WgXcQ", undefined, { frames: 2 });
+			expect(result.error).toBeNull();
+			expect(result.frames?.map((frame) => frame.timestamp)).toEqual(["0:00", "1:00"]);
+		} finally {
+			fake.restore();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("video content without Gemini", () => {
 	it("explains how to extract images from a YouTube URL", async () => {
 		const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");

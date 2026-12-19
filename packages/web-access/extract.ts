@@ -13,7 +13,7 @@ import { extractRSCContent } from "./rsc-extract.js";
 import { assertUrlAllowedByDomainPolicy, fetchRemoteUrl, validateRemoteUrl } from "./ssrf-protection.js";
 import { formatSeconds, localFilePath } from "./utils.js";
 import { extractVideoFrame, getLocalVideoDuration, isVideoFile } from "./video-extract.js";
-import { extractYouTubeFrame, extractYouTubeFrames, getYouTubeStreamInfo, isYouTubeURL } from "./youtube-extract.js";
+import { extractYouTubeFrames, getYouTubeInfo, isYouTubeURL } from "./youtube-extract.js";
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const CONCURRENT_LIMIT = 3;
@@ -252,19 +252,19 @@ export async function extractContent(
 		const frameCount = options.frames;
 		const ytInfo = isYouTubeURL(url);
 		if (ytInfo.isYouTube && ytInfo.videoId) {
-			const streamInfo = await getYouTubeStreamInfo(ytInfo.videoId);
-			if ("error" in streamInfo) {
-				return { url, title: "Frames", content: streamInfo.error, error: streamInfo.error };
+			const videoInfo = await getYouTubeInfo(ytInfo.videoId, signal);
+			if ("error" in videoInfo) {
+				return { url, title: "Frames", content: videoInfo.error, error: videoInfo.error };
 			}
-			if (streamInfo.duration === null) {
+			if (videoInfo.duration === null) {
 				const error = "Cannot determine video duration. Use a timestamp range instead.";
 				return { url, title: "Frames", content: error, error };
 			}
-			const dur = Math.floor(streamInfo.duration);
+			const dur = Math.floor(videoInfo.duration);
 			const timestamps = computeRangeTimestamps(0, dur, frameCount);
-			const result = await extractYouTubeFrames(ytInfo.videoId, timestamps, streamInfo);
+			const result = await extractYouTubeFrames(ytInfo.videoId, timestamps, videoInfo.duration, signal);
 			const label = `${formatSeconds(0)}-${formatSeconds(dur)}`;
-			return buildFrameResult(url, label, timestamps.length, result.frames, result.error, streamInfo.duration);
+			return buildFrameResult(url, label, timestamps.length, result.frames, result.error, videoInfo.duration);
 		}
 
 		const localVideo = safeVideoInfo(url);
@@ -300,73 +300,62 @@ export async function extractContent(
 		const frameCount = options.frames;
 		const ytInfo = isYouTubeURL(url);
 		if (ytInfo.isYouTube && ytInfo.videoId) {
-			const streamInfo = await getYouTubeStreamInfo(ytInfo.videoId);
-			if ("error" in streamInfo) {
+			const videoInfo = await getYouTubeInfo(ytInfo.videoId, signal);
+			if ("error" in videoInfo) {
 				if (spec.type === "range") {
 					const label = `${formatSeconds(spec.start)}-${formatSeconds(spec.end)}`;
-					return { url, title: `Frames ${label}`, content: streamInfo.error, error: streamInfo.error };
+					return { url, title: `Frames ${label}`, content: videoInfo.error, error: videoInfo.error };
 				}
 				if (frameCount) {
 					const end = spec.seconds + (frameCount - 1) * MIN_FRAME_INTERVAL;
 					const label = `${formatSeconds(spec.seconds)}-${formatSeconds(end)}`;
-					return { url, title: `Frames ${label}`, content: streamInfo.error, error: streamInfo.error };
+					return { url, title: `Frames ${label}`, content: videoInfo.error, error: videoInfo.error };
 				}
-				return { url, title: `Frame at ${options.timestamp}`, content: streamInfo.error, error: streamInfo.error };
+				return { url, title: `Frame at ${options.timestamp}`, content: videoInfo.error, error: videoInfo.error };
 			}
+			const duration = videoInfo.duration;
 
 			if (spec.type === "range") {
 				const label = `${formatSeconds(spec.start)}-${formatSeconds(spec.end)}`;
-				if (streamInfo.duration !== null && spec.end > streamInfo.duration) {
-					const error = `Timestamp ${formatSeconds(spec.end)} exceeds video duration (${formatSeconds(Math.floor(streamInfo.duration))})`;
+				if (duration !== null && spec.end > duration) {
+					const error = `Timestamp ${formatSeconds(spec.end)} exceeds video duration (${formatSeconds(Math.floor(duration))})`;
 					return { url, title: `Frames ${label}`, content: error, error };
 				}
 				const timestamps = frameCount
 					? computeRangeTimestamps(spec.start, spec.end, frameCount)
 					: computeRangeTimestamps(spec.start, spec.end);
-				const result = await extractYouTubeFrames(ytInfo.videoId, timestamps, streamInfo);
-				return buildFrameResult(
-					url,
-					label,
-					timestamps.length,
-					result.frames,
-					result.error,
-					result.duration ?? undefined,
-				);
+				const result = await extractYouTubeFrames(ytInfo.videoId, timestamps, duration, signal);
+				return buildFrameResult(url, label, timestamps.length, result.frames, result.error, duration ?? undefined);
 			}
 
 			if (frameCount) {
 				const end = spec.seconds + (frameCount - 1) * MIN_FRAME_INTERVAL;
 				const label = `${formatSeconds(spec.seconds)}-${formatSeconds(end)}`;
-				if (streamInfo.duration !== null && end > streamInfo.duration) {
-					const error = `Timestamp ${formatSeconds(end)} exceeds video duration (${formatSeconds(Math.floor(streamInfo.duration))})`;
+				if (duration !== null && end > duration) {
+					const error = `Timestamp ${formatSeconds(end)} exceeds video duration (${formatSeconds(Math.floor(duration))})`;
 					return { url, title: `Frames ${label}`, content: error, error };
 				}
 				const timestamps = computeRangeTimestamps(spec.seconds, end, frameCount);
-				const result = await extractYouTubeFrames(ytInfo.videoId, timestamps, streamInfo);
-				return buildFrameResult(
-					url,
-					label,
-					timestamps.length,
-					result.frames,
-					result.error,
-					result.duration ?? undefined,
-				);
+				const result = await extractYouTubeFrames(ytInfo.videoId, timestamps, duration, signal);
+				return buildFrameResult(url, label, timestamps.length, result.frames, result.error, duration ?? undefined);
 			}
 
-			if (streamInfo.duration !== null && spec.seconds > streamInfo.duration) {
-				const error = `Timestamp ${formatSeconds(spec.seconds)} exceeds video duration (${formatSeconds(Math.floor(streamInfo.duration))})`;
+			if (duration !== null && spec.seconds > duration) {
+				const error = `Timestamp ${formatSeconds(spec.seconds)} exceeds video duration (${formatSeconds(Math.floor(duration))})`;
 				return { url, title: `Frame at ${options.timestamp}`, content: error, error };
 			}
-			const frame = await extractYouTubeFrame(ytInfo.videoId, spec.seconds, streamInfo);
-			if ("error" in frame) {
-				return { url, title: `Frame at ${options.timestamp}`, content: frame.error, error: frame.error };
+			const { frames, error } = await extractYouTubeFrames(ytInfo.videoId, [spec.seconds], duration, signal);
+			const frame = frames[0];
+			if (!frame) {
+				const message = error ?? "Frame extraction failed";
+				return { url, title: `Frame at ${options.timestamp}`, content: message, error: message };
 			}
 			return {
 				url,
 				title: `Frame at ${options.timestamp}`,
 				content: `Video frame at ${options.timestamp}`,
 				error: null,
-				thumbnail: frame,
+				thumbnail: { data: frame.data, mimeType: frame.mimeType },
 			};
 		}
 

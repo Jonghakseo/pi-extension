@@ -45,6 +45,8 @@ fetch_content({ url: "https://example.com/api/items.json", mode: "raw" })
 
 PDF는 URL이든 로컬 경로(`/`, `./`, `../`, `~/`, `file://`)든 본문을 마크다운으로 돌려줍니다. 앞 100쪽까지, 파일은 20MB까지 읽습니다. 결과 맨 위에 사본 경로가 붙고, 사본은 임시 폴더의 `pi-web-pdf`(macOS는 `$TMPDIR/pi-web-pdf`)에 저장됩니다. 같은 URL이나 경로를 다시 읽으면 같은 파일을 덮어씁니다. 글자 층이 없는 스캔 PDF는 OCR을 하지 않으므로 빈 본문 대신 에러를 돌려줍니다.
 
+YouTube·로컬 영상의 `timestamp`·`frames`는 그 시점의 화면을 JPEG로 돌려줍니다. YouTube는 스트림 주소를 ffmpeg로 직접 열면 403이 나므로, yt-dlp가 요청한 시점마다 1초 구간(720p 이하)을 받고 ffmpeg가 그 첫 프레임을 뽑습니다. 영상 정보를 읽는 데 3~5초, 구간을 받는 데 프레임 수에 따라 10~20초쯤 걸립니다.
+
 `github.com/<owner>/<repo>/pull/<n>`과 `/issues/<n>` URL(`#issuecomment-...`, `#discussion_r...` 앵커 포함)은 `gh api`로 가져와 제목, 상태, 본문, 대화 코멘트를 마크다운으로 렌더합니다. PR이면 브랜치, 변경 파일, 리뷰 결과, 리뷰 코멘트도 들어갑니다. 코멘트·파일은 목록마다 최대 300개(100개씩 3페이지)까지 읽고, 더 있으면 그렇다고 표시합니다. 앵커가 가리키는 코멘트가 목록에 없으면 따로 가져와 `[anchored]`로 표시하며, 그 코멘트가 URL의 PR·이슈에 속하지 않으면 쓰지 않습니다. `gh`가 없거나 로그인되지 않았거나 호출이 실패하면 일반 HTTP 추출로 넘어갑니다. 저장소 루트나 `blob`·`tree` URL은 기존 GitHub 저장소 처리를 그대로 탑니다.
 
 추출한 텍스트 안의 `data:` URI(base64 이미지 등)는 `[pi-web-access inline data URI omitted; mime=...; encodedBytes=...; sha256=...]` 형태의 표시로 바뀝니다. 모델 출력과 세션에 저장되는 본문 어디에도 base64 페이로드가 남지 않습니다. `web_search`가 함께 가져온 본문도 저장 전에 같은 처리를 거칩니다. `mode: "raw"`는 본문을 그대로 돌려주는 모드라서 이 처리를 하지 않습니다.
