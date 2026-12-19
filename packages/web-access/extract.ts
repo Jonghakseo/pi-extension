@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
@@ -464,9 +464,10 @@ export async function extractContent(
 	if (NON_RECOVERABLE_ERRORS.some((prefix) => httpResult.error?.startsWith(prefix))) return httpResult;
 
 	// fetchContent.curl: a second direct attempt that connects the way a browser does.
+	// A PDF that was received but could not be read would fail the same way through curl.
 	let curlCommand: string[] | null;
 	try {
-		curlCommand = loadCurlCommand();
+		curlCommand = httpResult.error.startsWith("PDF extraction failed") ? null : loadCurlCommand();
 	} catch (err) {
 		return { url, title: "", content: "", error: errorMessage(err) };
 	}
@@ -495,7 +496,9 @@ export async function extractContent(
 	return httpResult;
 }
 
-async function extractLocalPdf(url: string, path: string): Promise<ExtractedContent> {
+async function extractLocalPdf(url: string, resolvedPath: string): Promise<ExtractedContent> {
+	// The real path names the copy, so a file reached through a linked folder keeps one copy.
+	const path = await realpath(resolvedPath).catch(() => resolvedPath);
 	try {
 		const info = await stat(path).catch(() => null);
 		if (!info?.isFile()) return { url, title: "", content: "", error: `File not found: ${path}` };
@@ -520,26 +523,47 @@ function pdfContent(outputPath: string, markdown: string): string {
 	return `PDF extracted and saved to: ${outputPath}\n\n${markdown}`;
 }
 
+// Defuddle reports parse and markdown-conversion problems on the console, which would print over
+// Pi's UI. The console stays silent while any extraction is inside Defuddle; up to CONCURRENT_LIMIT
+// run at once, so only the first to enter saves the console and only the last to leave restores it.
+let consoleMuteDepth = 0;
+let savedConsole: Pick<Console, "error" | "log" | "warn"> | null = null;
+
+function muteConsole(): void {
+	if (consoleMuteDepth++ > 0) return;
+	// biome-ignore lint/suspicious/noConsole: saved only to restore it after silencing Defuddle.
+	savedConsole = { error: console.error, log: console.log, warn: console.warn };
+	console.error = () => {};
+	console.log = () => {};
+	console.warn = () => {};
+}
+
+function unmuteConsole(): void {
+	if (--consoleMuteDepth > 0 || !savedConsole) return;
+	console.error = savedConsole.error;
+	console.log = savedConsole.log;
+	console.warn = savedConsole.warn;
+	savedConsole = null;
+}
+
 /** Defuddle's markdown for the page, or null when it fails or finds nothing. */
 async function extractWithDefuddle(html: string, url: string): Promise<{ title: string; content: string } | null> {
 	try {
 		const { Defuddle } = await import("defuddle/node");
 		const { document } = parseHTML(html);
 		Object.defineProperty(document, "location", { value: new URL(url), configurable: true });
-		// Defuddle reports parse problems with console.error, which would print over Pi's UI. With
-		// useAsync: false it parses before returning, so only that synchronous call is silenced.
-		// biome-ignore lint/suspicious/noConsole: saved only to restore it after silencing Defuddle.
-		const originalError = console.error;
-		console.error = () => {};
-		let pending: ReturnType<typeof Defuddle>;
+		// Markdown conversion runs after Defuddle's parse resolves, so the whole call is silenced.
+		muteConsole();
+		let result: Awaited<ReturnType<typeof Defuddle>>;
 		try {
-			pending = Defuddle(document as unknown as Document, url, { markdown: true, useAsync: false });
+			result = await Defuddle(document as unknown as Document, url, { markdown: true, useAsync: false });
 		} finally {
-			console.error = originalError;
+			unmuteConsole();
 		}
-		const result = await pending;
 		const content = typeof result.content === "string" ? result.content.trim() : "";
-		return content ? { title: result.title ?? "", content } : null;
+		// A failed markdown conversion returns the page's HTML behind this notice.
+		if (!content || content.startsWith("Partial conversion completed with errors")) return null;
+		return { title: result.title ?? "", content };
 	} catch {
 		return null;
 	}
@@ -661,9 +685,14 @@ async function imageResult(url: string, bytes: Uint8Array, mimeType: string): Pr
 	const { resizeImage } = await import("@earendil-works/pi-coding-agent");
 	const resized = await resizeImage(bytes, mimeType, { maxWidth: MAX_IMAGE_SIDE, maxHeight: MAX_IMAGE_SIDE });
 	if (!resized) return { url, title: "", content: "", error: `Could not decode image: ${mimeType}` };
+	const fileName = new URL(url).pathname.split("/").pop() ?? "";
+	let title = fileName;
+	try {
+		title = decodeURIComponent(fileName);
+	} catch {}
 	return {
 		url,
-		title: new URL(url).pathname.split("/").pop() || url,
+		title: title || url,
 		content: `Image fetched (${resized.width}×${resized.height}, ${resized.mimeType})`,
 		error: null,
 		thumbnail: { data: resized.data, mimeType: resized.mimeType },
@@ -824,6 +853,8 @@ async function extractViaHttp(
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				activityMonitor.logError(activityId, message);
+				// Left unwrapped so the size limit stays a non-recoverable error.
+				if (message.startsWith("Response too large")) return { url, title: "", content: "", error: message };
 				return { url, title: "", content: "", error: `PDF extraction failed: ${message}` };
 			}
 		}

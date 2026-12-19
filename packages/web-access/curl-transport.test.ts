@@ -65,6 +65,28 @@ async function withServer(handler: RequestListener, run: (base: string) => Promi
 	}
 }
 
+/** A one-page PDF whose page has no text layer, like a scanned image. */
+function scannedPdf(): Buffer {
+	const stream = "q Q";
+	const objects = [
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+		`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+	];
+	let pdf = "%PDF-1.4\n";
+	const offsets: number[] = [];
+	for (const [index, body] of objects.entries()) {
+		offsets.push(pdf.length);
+		pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+	}
+	const xref = pdf.length;
+	pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+	for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+	pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+	return Buffer.from(pdf, "latin1");
+}
+
 const forbidden: RequestListener = (_request, response) => {
 	response.statusCode = 403;
 	response.end("blocked");
@@ -143,6 +165,22 @@ describe("fetchContent.curl second attempt", () => {
 		});
 	});
 
+	it("does not download a PDF again through curl when its text cannot be extracted", async () => {
+		const curl = fakeCurl("HTTP/1.1 200 OK\r\ncontent-type: application/pdf\r\n\r\n");
+		useConfig({ curl: curl.command });
+		await withServer(
+			(_request, response) => {
+				response.setHeader("content-type", "application/pdf");
+				response.end(scannedPdf());
+			},
+			async (base) => {
+				const result = await extractContent(`${base}/scan.pdf`);
+				expect(result.error).toContain("no extractable text");
+				expect(existsSync(curl.log)).toBe(false);
+			},
+		);
+	});
+
 	it("rejects a setting that is not a command", async () => {
 		useConfig({ curl: 42 });
 		await withServer(forbidden, async (base) => {
@@ -183,6 +221,22 @@ describe.skipIf(Boolean(spawnSync("curl", ["--version"]).error))("createCurlFetc
 				expect(moved.status).toBe(301);
 				expect(moved.headers.get("location")).toBe("/elsewhere");
 				expect(seen).toHaveLength(2);
+			},
+		);
+	});
+
+	it("sends brackets and braces in the URL as they are instead of expanding them", async () => {
+		const paths: string[] = [];
+		await withServer(
+			(request, response) => {
+				paths.push(String(request.url));
+				response.end("ok");
+			},
+			async (base) => {
+				const curlFetch = createCurlFetch(["curl"], 5000, 1024 * 1024);
+				const response = await curlFetch(`${base}/list?filter[status]=open&ids={1,2}`);
+				expect(response.status).toBe(200);
+				expect(paths).toEqual(["/list?filter[status]=open&ids={1,2}"]);
 			},
 		);
 	});

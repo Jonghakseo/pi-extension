@@ -53,8 +53,9 @@ function lastResponseHead(raw: string): { status: number; headers: Headers } {
 /**
  * A `fetch` for one GET request through the curl command. curl never follows redirects
  * (`--no-location` comes after the configured arguments), so `fetchRemoteUrl` still checks
- * every hop. The extension's User-Agent is left out so the command's browser User-Agent is
- * used, and `--proxy ""` keeps curl off proxy environment variables, as Node's fetch is.
+ * every hop. `--globoff` sends `[]` and `{}` in the URL as they are instead of expanding them.
+ * The extension's User-Agent is left out so the command's browser User-Agent is used, and
+ * `--proxy ""` keeps curl off proxy environment variables, as Node's fetch is.
  */
 export function createCurlFetch(command: string[], timeoutMs: number, maxBytes: number): typeof fetch {
 	return async (input, init) => {
@@ -68,6 +69,7 @@ export function createCurlFetch(command: string[], timeoutMs: number, maxBytes: 
 			"--show-error",
 			"--compressed",
 			"--no-location",
+			"--globoff",
 			"--proxy",
 			"",
 			"--max-time",

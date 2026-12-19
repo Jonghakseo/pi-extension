@@ -1,10 +1,19 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { setConfigPathForTests } from "./config.js";
 import { extractContent, fetchAllContent } from "./extract.js";
 
@@ -166,6 +175,54 @@ describe("pages Readability only partly extracts", () => {
 		expect(result.content).toContain("Buttons, chips, cards");
 		expect(result.content).toContain("Widget 23 is a clickable block");
 	});
+
+	it("keeps Readability's result when Defuddle finds only a little more", async () => {
+		// The hidden block counts as visible text in the DOM, so coverage is about 0.25; Defuddle drops it and
+		// adds only the three cards Readability left out (about 1.2 times the text).
+		const article = Array.from(
+			{ length: 6 },
+			(_, i) =>
+				`<p>Part ${i}: the harbour project began, as most do, with a survey of the old pier, the tides, and the silt around it. ${"Engineers measured, mapped, and compared every season of data. ".repeat(2)}</p>`,
+		).join("");
+		const fewCards = Array.from(
+			{ length: 3 },
+			(_, i) =>
+				`<a class="card" href="/widgets/w${i}"><div><h3>Widget ${i}</h3><p>SIDEBAR-ONLY-IN-DEFUDDLE ${i} is a clickable block that starts an action such as sending a message.</p></div></a>`,
+		).join("");
+		const hidden = "Hidden newsletter signup copy that a reader never sees on the page. ".repeat(60);
+		const result = await extractServed(
+			page(
+				`<article><h1>Harbour</h1>${article}<div class="grid">${fewCards}</div></article><div style="display:none"><span>${hidden}</span></div>`,
+			),
+		);
+		expect(result.error).toBeNull();
+		expect(result.content).toContain("Part 5: the harbour project began");
+		expect(result.content).not.toContain("SIDEBAR-ONLY-IN-DEFUDDLE");
+	});
+
+	it("keeps Defuddle's console output away from Pi's screen, also when extractions overlap", async () => {
+		const intro = "This catalog lists every widget in the toolkit, grouped by what it does. ".repeat(8);
+		const html = page(`<h1>Widget catalog</h1><p>${intro}</p><div class="grid">${cards}</div>`).replace(
+			"</head>",
+			'<script type="application/ld+json">{ not json</script></head>',
+		);
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			const result = await extractServed(html);
+			expect(result.content).toContain("Widget 23 is a clickable block");
+			expect(errorSpy).not.toHaveBeenCalled();
+			expect(logSpy).not.toHaveBeenCalled();
+
+			await Promise.all([extractServed(html), extractServed(html)]);
+			expect(errorSpy).not.toHaveBeenCalled();
+			// biome-ignore lint/suspicious/noConsole: checks that the console was handed back after Defuddle.
+			expect([console.error, console.log]).toEqual([errorSpy, logSpy]);
+		} finally {
+			errorSpy.mockRestore();
+			logSpy.mockRestore();
+		}
+	});
 });
 
 describe("fetch mode raw", () => {
@@ -312,7 +369,12 @@ describe("image URLs", () => {
 		"base64",
 	);
 
-	async function serve(contentType: string, body: Buffer | string, run: (url: string) => Promise<void>): Promise<void> {
+	async function serve(
+		contentType: string,
+		body: Buffer | string,
+		run: (url: string) => Promise<void>,
+		path = "/assets/picture",
+	): Promise<void> {
 		const server = createServer((_request, response) => {
 			response.setHeader("content-type", contentType);
 			response.end(body);
@@ -321,7 +383,7 @@ describe("image URLs", () => {
 		try {
 			const address = server.address();
 			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
-			await run(`http://127.0.0.1:${address.port}/assets/picture`);
+			await run(`http://127.0.0.1:${address.port}${path}`);
 		} finally {
 			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 		}
@@ -340,6 +402,19 @@ describe("image URLs", () => {
 					.toString(),
 			).toBe("PNG");
 		});
+	});
+
+	it("decodes a percent-encoded file name for the title", async () => {
+		await serve(
+			"image/png",
+			pixelPng,
+			async (url) => {
+				const result = await extractContent(url);
+				expect(result.error).toBeNull();
+				expect(result.title).toBe("Rotating_earth_(large).png");
+			},
+			"/assets/Rotating_earth_%28large%29.png",
+		);
 	});
 
 	it.skipIf(!hasFfmpeg)("shrinks a large image to fit the model's 2000px limit", async () => {
@@ -396,8 +471,11 @@ describe("image URLs", () => {
 	});
 });
 
-/** A one-page PDF; `null` leaves the page without a text layer, like a scanned image. */
-function makePdf(pageText: string | null): Buffer {
+/**
+ * A one-page PDF; `null` leaves the page without a text layer, like a scanned image.
+ * `info` is written as the document's Info dictionary, e.g. `/Title (Report)`.
+ */
+function makePdf(pageText: string | null, info?: string): Buffer {
 	const stream = pageText === null ? "q Q" : `BT /F1 24 Tf 72 720 Td (${pageText}) Tj ET`;
 	const objects = [
 		"<< /Type /Catalog /Pages 2 0 R >>",
@@ -406,6 +484,7 @@ function makePdf(pageText: string | null): Buffer {
 		`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 	];
+	if (info) objects.push(`<< ${info} >>`);
 	let pdf = "%PDF-1.4\n";
 	const offsets: number[] = [];
 	for (const [index, body] of objects.entries()) {
@@ -415,7 +494,7 @@ function makePdf(pageText: string | null): Buffer {
 	const xref = pdf.length;
 	pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
 	for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
-	pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+	pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${info ? " /Info 6 0 R" : ""} >>\nstartxref\n${xref}\n%%EOF\n`;
 	return Buffer.from(pdf, "latin1");
 }
 
@@ -468,6 +547,81 @@ describe("PDF extraction", () => {
 			}
 		} finally {
 			for (const path of saved) rmSync(path, { force: true });
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("saves the copy readable only by the current user", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-pdf-"));
+		let saved = "";
+		try {
+			const file = join(dir, "private.pdf");
+			writeFileSync(file, makePdf("Private body text"));
+			const result = await extractContent(file);
+			expect(result.error).toBeNull();
+			saved = savedPdfPath(result.content);
+			expect(statSync(saved).mode & 0o777).toBe(0o600);
+		} finally {
+			if (saved) rmSync(saved, { force: true });
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("does not write through a pi-web-pdf link someone else planted in the temp folder", async () => {
+		const temp = mkdtempSync(join(tmpdir(), "web-access-tmpdir-"));
+		const previous = process.env.TMPDIR;
+		try {
+			const target = join(temp, "elsewhere");
+			mkdirSync(target);
+			symlinkSync(target, join(temp, "pi-web-pdf"));
+			const file = join(temp, "secret.pdf");
+			writeFileSync(file, makePdf("Secret body text"));
+			process.env.TMPDIR = temp;
+			const result = await extractContent(file);
+			expect(result.error).toBeNull();
+			expect(readdirSync(target)).toEqual([]);
+			const saved = savedPdfPath(result.content);
+			expect(saved.startsWith(`${join(temp, "pi-web-pdf")}/`)).toBe(false);
+			expect(statSync(saved).mode & 0o777).toBe(0o600);
+		} finally {
+			if (previous === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = previous;
+			rmSync(temp, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps one copy of a local PDF reached through a linked folder", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-pdf-"));
+		const saved: string[] = [];
+		try {
+			const real = join(dir, "real");
+			mkdirSync(real);
+			writeFileSync(join(real, "linked.pdf"), makePdf("Linked body text"));
+			symlinkSync(real, join(dir, "link"));
+			for (const input of [join(real, "linked.pdf"), join(dir, "link", "linked.pdf")]) {
+				const result = await extractContent(input);
+				expect(result.error).toBeNull();
+				saved.push(savedPdfPath(result.content));
+			}
+			expect(saved[1]).toBe(saved[0]);
+		} finally {
+			for (const path of saved) rmSync(path, { force: true });
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("ignores a title stored as undecoded hex and names the PDF after its file", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-pdf-"));
+		let saved = "";
+		try {
+			const file = join(dir, "minutes.pdf");
+			writeFileSync(file, makePdf("Meeting minutes body", "/Title (<BCBFB9D9BDBAC7EF>)"));
+			const result = await extractContent(file);
+			expect(result.error).toBeNull();
+			expect(result.title).toBe("minutes");
+			saved = savedPdfPath(result.content);
+		} finally {
+			if (saved) rmSync(saved, { force: true });
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
@@ -654,6 +808,30 @@ describe("YouTube transcripts", () => {
 		try {
 			const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
 			expect(result.error).toBe("Video is age-restricted and requires authentication");
+		} finally {
+			process.env.PATH = previousPath;
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it.each([
+		["ERROR: [youtube] x: Content delivery failed", "yt-dlp failed: ERROR: [youtube] x: Content delivery failed"],
+		[
+			"ERROR: [youtube] x: This live event will begin in 3 hours",
+			"This is a live stream or premiere; yt-dlp cannot read it until it has ended",
+		],
+		[
+			"ERROR: [youtube] x: Video unavailable. This video is unavailable",
+			"Video is unavailable in your region or has been removed",
+		],
+	])("maps the yt-dlp error %j", async (stderr, expected) => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-yt-captions-"));
+		const previousPath = process.env.PATH;
+		writeFileSync(join(dir, "yt-dlp"), `#!/bin/sh\necho '${stderr}' >&2\nexit 1\n`, { mode: 0o755 });
+		process.env.PATH = `${dir}:${previousPath}`;
+		try {
+			const result = await extractContent("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+			expect(result.error).toBe(expected);
 		} finally {
 			process.env.PATH = previousPath;
 			rmSync(dir, { recursive: true, force: true });

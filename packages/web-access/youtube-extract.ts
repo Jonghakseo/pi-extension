@@ -73,8 +73,12 @@ function mapYtDlpError(err: unknown): string {
 	const lower = stderr.toLowerCase();
 	if (lower.includes("private")) return "Video is private or unavailable";
 	if (lower.includes("sign in")) return "Video is age-restricted and requires authentication";
-	if (lower.includes("not available")) return "Video is unavailable in your region or has been removed";
-	if (lower.includes("live")) return "Cannot extract frames from a live stream";
+	if (lower.includes("not available") || lower.includes("unavailable")) {
+		return "Video is unavailable in your region or has been removed";
+	}
+	if (/\blive (stream|event)\b|\bis live\b|premieres? in\b/i.test(stderr)) {
+		return "This is a live stream or premiere; yt-dlp cannot read it until it has ended";
+	}
 	const snippet = trimErrorText(stderr || message);
 	return snippet ? `yt-dlp failed: ${snippet}` : "yt-dlp failed";
 }

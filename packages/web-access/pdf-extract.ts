@@ -6,7 +6,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { getDocumentProxy } from "unpdf";
@@ -27,7 +27,6 @@ export interface PDFExtractOptions {
 }
 
 const DEFAULT_MAX_PAGES = 100;
-const DEFAULT_OUTPUT_DIR = join(tmpdir(), "pi-web-pdf");
 const MAX_FILENAME_CODEPOINTS = 80;
 
 type PDFProxy = Awaited<ReturnType<typeof getDocumentProxy>>;
@@ -58,7 +57,7 @@ export async function extractPDFToMarkdown(
 	url: string,
 	options: PDFExtractOptions = {},
 ): Promise<PDFExtractResult> {
-	const { maxPages = DEFAULT_MAX_PAGES, outputDir = DEFAULT_OUTPUT_DIR, filename } = options;
+	const { maxPages = DEFAULT_MAX_PAGES, filename } = options;
 
 	const safeMaxPages = clampPageLimit(maxPages);
 	const pdf = await getDocumentProxy(new Uint8Array(buffer));
@@ -86,10 +85,11 @@ export async function extractPDFToMarkdown(
 		pages,
 	});
 
+	const outputDir = options.outputDir ?? (await defaultOutputDir());
 	await mkdir(outputDir, { recursive: true });
 	const sourceHash = createHash("sha256").update(url).digest("hex").slice(0, 8);
 	const outputPath = join(outputDir, filename ?? `${sanitizeFilename(title)}-${sourceHash}.md`);
-	await writeFile(outputPath, content, "utf-8");
+	await writeFile(outputPath, content, { encoding: "utf-8", mode: 0o600 });
 
 	return {
 		title,
@@ -98,6 +98,30 @@ export async function extractPDFToMarkdown(
 		outputPath,
 		content,
 	};
+}
+
+let privateOutputDir: string | null = null;
+
+/** True when `dir` is a real directory (not a link) owned by the current user. */
+async function isOwnDirectory(dir: string): Promise<boolean> {
+	const info = await lstat(dir).catch(() => null);
+	if (!info?.isDirectory() || info.isSymbolicLink()) return false;
+	return !process.getuid || info.uid === process.getuid();
+}
+
+/**
+ * `pi-web-pdf` in the temp folder. The temp folder can be shared with other users (Linux /tmp), so
+ * when that name is a link or someone else's folder, the copies go to a private folder made once
+ * for this process instead.
+ */
+async function defaultOutputDir(): Promise<string> {
+	const shared = join(tmpdir(), "pi-web-pdf");
+	await mkdir(shared, { recursive: true, mode: 0o700 }).catch(() => {});
+	if (await isOwnDirectory(shared)) return shared;
+	if (!privateOutputDir || !(await isOwnDirectory(privateOutputDir))) {
+		privateOutputDir = await mkdtemp(join(tmpdir(), "pi-web-pdf-"));
+	}
+	return privateOutputDir;
 }
 
 function clampPageLimit(value: number): number {
