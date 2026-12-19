@@ -3,7 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { loadConfigSection, normalizeBoolean, normalizePositiveNumber } from "./config.js";
 import type { FrameResult } from "./extract.js";
-import { mapFfmpegError, readExecError, trimErrorText } from "./utils.js";
+import { localFilePath, mapFfmpegError, readExecError, trimErrorText } from "./utils.js";
 
 const VIDEO_EXTENSIONS: Record<string, string> = {
 	".mp4": "video/mp4",
@@ -52,18 +52,8 @@ export function isVideoFile(input: string): VideoFileInfo | null {
 	const config = loadVideoConfig();
 	if (!config.enabled) return null;
 
-	const isFilePath =
-		input.startsWith("/") || input.startsWith("./") || input.startsWith("../") || input.startsWith("file://");
-	if (!isFilePath) return null;
-
-	let filePath = input;
-	if (input.startsWith("file://")) {
-		try {
-			filePath = decodeURIComponent(new URL(input).pathname);
-		} catch {
-			return null;
-		}
-	}
+	const filePath = localFilePath(input);
+	if (!filePath) return null;
 
 	const ext = extname(filePath).toLowerCase();
 	const mimeType = VIDEO_EXTENSIONS[ext];

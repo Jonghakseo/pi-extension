@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setConfigPathForTests } from "./config.js";
 import { extractContent, fetchAllContent } from "./extract.js";
@@ -254,6 +255,102 @@ describe("inline data URI removal", () => {
 			const [result] = await fetchAllContent([url], undefined, { mode: "raw" });
 			expect(result.content).toBe(markdown);
 		});
+	});
+});
+
+/** A one-page PDF; `null` leaves the page without a text layer, like a scanned image. */
+function makePdf(pageText: string | null): Buffer {
+	const stream = pageText === null ? "q Q" : `BT /F1 24 Tf 72 720 Td (${pageText}) Tj ET`;
+	const objects = [
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+		`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	];
+	let pdf = "%PDF-1.4\n";
+	const offsets: number[] = [];
+	for (const [index, body] of objects.entries()) {
+		offsets.push(pdf.length);
+		pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+	}
+	const xref = pdf.length;
+	pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+	for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+	pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+	return Buffer.from(pdf, "latin1");
+}
+
+function savedPdfPath(content: string): string {
+	const match = content.match(/^PDF extracted and saved to: (.+\.md)$/m);
+	if (!match) throw new Error(`No saved path in: ${content.slice(0, 200)}`);
+	return match[1];
+}
+
+describe("PDF extraction", () => {
+	it("returns the PDF text and keeps one copy per URL in the temp folder", async () => {
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "application/pdf");
+			response.end(makePdf("Quarterly report body text"));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const saved: string[] = [];
+		try {
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("Expected a TCP address");
+			const url = `http://127.0.0.1:${address.port}/files/report.pdf`;
+			const first = await extractContent(url);
+			expect(first.error).toBeNull();
+			expect(first.content).toContain("Quarterly report body text");
+			saved.push(savedPdfPath(first.content));
+			expect(saved[0].startsWith(join(tmpdir(), "pi-web-pdf"))).toBe(true);
+			expect(readFileSync(saved[0], "utf8")).toContain("Quarterly report body text");
+
+			const second = await extractContent(url);
+			saved.push(savedPdfPath(second.content));
+			expect(saved[1]).toBe(saved[0]);
+		} finally {
+			for (const path of saved) rmSync(path, { force: true });
+			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+		}
+	});
+
+	it("reads a local PDF from a path or a file URL", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-pdf-"));
+		const saved: string[] = [];
+		try {
+			const file = join(dir, "local notes.pdf");
+			writeFileSync(file, makePdf("Local file body text"));
+			for (const input of [file, pathToFileURL(file).href]) {
+				const result = await extractContent(input);
+				expect(result.error).toBeNull();
+				expect(result.title).toBe("local notes");
+				expect(result.content).toContain("Local file body text");
+				saved.push(savedPdfPath(result.content));
+			}
+		} finally {
+			for (const path of saved) rmSync(path, { force: true });
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("says when a local PDF does not exist", async () => {
+		const missing = join(tmpdir(), "web-access-missing-dir", "absent.pdf");
+		const result = await extractContent(missing);
+		expect(result.error).toContain("File not found");
+	});
+
+	it("reports a PDF without a text layer as an error instead of an empty page", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "web-access-pdf-"));
+		try {
+			const file = join(dir, "scan.pdf");
+			writeFileSync(file, makePdf(null));
+			const result = await extractContent(file);
+			expect(result.error).toContain("no extractable text");
+			expect(result.content).toBe("");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 

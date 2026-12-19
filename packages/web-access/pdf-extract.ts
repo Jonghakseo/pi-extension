@@ -1,12 +1,13 @@
 /**
  * PDF Content Extractor
  *
- * Extracts text from PDF files and saves to markdown.
+ * Extracts text from PDF files as markdown and keeps a copy in the temp folder.
  * Uses unpdf (pdfjs-dist wrapper) for text extraction.
  */
 
-import { access, mkdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { getDocumentProxy } from "unpdf";
 
@@ -15,6 +16,8 @@ export interface PDFExtractResult {
 	pages: number;
 	chars: number;
 	outputPath: string;
+	/** The extracted markdown, the same text that was saved to `outputPath`. */
+	content: string;
 }
 
 export interface PDFExtractOptions {
@@ -24,7 +27,7 @@ export interface PDFExtractOptions {
 }
 
 const DEFAULT_MAX_PAGES = 100;
-const DEFAULT_OUTPUT_DIR = join(homedir(), "Downloads");
+const DEFAULT_OUTPUT_DIR = join(tmpdir(), "pi-web-pdf");
 const MAX_FILENAME_CODEPOINTS = 80;
 
 type PDFProxy = Awaited<ReturnType<typeof getDocumentProxy>>;
@@ -46,7 +49,9 @@ interface PDFMeta {
 }
 
 /**
- * Extract text from a PDF buffer and save to markdown file
+ * Extract text from a PDF buffer as markdown and save a copy. The copy's name comes
+ * from the title and the source, so reading the same PDF again overwrites it.
+ * Throws when no page has a text layer (scanned images), since there is nothing to return.
  */
 export async function extractPDFToMarkdown(
 	buffer: ArrayBuffer,
@@ -64,6 +69,11 @@ export async function extractPDFToMarkdown(
 	const truncated = pdf.numPages > safeMaxPages;
 
 	const { pages, failures } = await extractAllPages(pdf, pagesToExtract);
+	if (pages.length === 0) {
+		throw new Error(
+			`PDF has no extractable text in ${pagesToExtract} page(s); it is probably scanned images, and OCR is not supported`,
+		);
+	}
 
 	const content = buildMarkdown({
 		title,
@@ -77,7 +87,8 @@ export async function extractPDFToMarkdown(
 	});
 
 	await mkdir(outputDir, { recursive: true });
-	const outputPath = await resolveOutputPath(outputDir, filename ?? `${sanitizeFilename(title)}.md`);
+	const sourceHash = createHash("sha256").update(url).digest("hex").slice(0, 8);
+	const outputPath = join(outputDir, filename ?? `${sanitizeFilename(title)}-${sourceHash}.md`);
 	await writeFile(outputPath, content, "utf-8");
 
 	return {
@@ -85,6 +96,7 @@ export async function extractPDFToMarkdown(
 		pages: pdf.numPages,
 		chars: content.length,
 		outputPath,
+		content,
 	};
 }
 
@@ -96,7 +108,9 @@ async function readMeta(pdf: PDFProxy): Promise<PDFMeta> {
 	try {
 		const metadata = await pdf.getMetadata();
 		const info = metadata.info && typeof metadata.info === "object" ? (metadata.info as Record<string, unknown>) : null;
-		const title = typeof info?.Title === "string" ? info.Title.trim() : "";
+		const rawTitle = typeof info?.Title === "string" ? info.Title.trim() : "";
+		// Some converters store the title as undecoded hex such as "<BCBFB9D9...>"; it carries no meaning.
+		const title = /^<[0-9a-f]+>$/i.test(rawTitle) ? "" : rawTitle;
 		const author = typeof info?.Author === "string" ? info.Author.trim() : "";
 		return {
 			title: title || undefined,
@@ -200,10 +214,17 @@ function buildMarkdown(args: MarkdownArgs): string {
 }
 
 /**
- * Extract a reasonable title from URL.
+ * Extract a reasonable title from URL or local file path.
  * Recognises both modern (1706.03762) and legacy (cs/0701001) arXiv IDs.
  */
 function extractTitleFromURL(url: string): string {
+	if (!URL.canParse(url)) {
+		return (
+			basename(url)
+				.replace(/\.pdf$/i, "")
+				.trim() || "document"
+		);
+	}
 	try {
 		const urlObj = new URL(url);
 		const pathname = urlObj.pathname;
@@ -242,31 +263,6 @@ function sanitizeFilename(name: string): string {
 		codepoints.length > MAX_FILENAME_CODEPOINTS ? codepoints.slice(0, MAX_FILENAME_CODEPOINTS).join("") : cleaned;
 
 	return truncated.replace(/-+$/g, "") || "document";
-}
-
-/**
- * Append `-2`, `-3`, ... until the path doesn't exist.
- */
-async function resolveOutputPath(dir: string, filename: string): Promise<string> {
-	const hasExt = /\.md$/i.test(filename);
-	const base = hasExt ? filename.replace(/\.md$/i, "") : filename;
-
-	let candidate = `${base}.md`;
-	let i = 1;
-	while (await pathExists(join(dir, candidate))) {
-		i += 1;
-		candidate = `${base}-${i}.md`;
-	}
-	return join(dir, candidate);
-}
-
-async function pathExists(path: string): Promise<boolean> {
-	try {
-		await access(path);
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 /**

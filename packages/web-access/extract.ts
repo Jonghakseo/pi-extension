@@ -1,3 +1,5 @@
+import { readFile, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import pLimit from "p-limit";
@@ -9,12 +11,13 @@ import { extractGitHubIssuePr } from "./github-issue-pr.js";
 import { extractPDFToMarkdown, isPDF } from "./pdf-extract.js";
 import { extractRSCContent } from "./rsc-extract.js";
 import { assertUrlAllowedByDomainPolicy, fetchRemoteUrl, validateRemoteUrl } from "./ssrf-protection.js";
-import { formatSeconds } from "./utils.js";
+import { formatSeconds, localFilePath } from "./utils.js";
 import { extractVideoFrame, getLocalVideoDuration, isVideoFile } from "./video-extract.js";
 import { extractYouTubeFrame, extractYouTubeFrames, getYouTubeStreamInfo, isYouTubeURL } from "./youtube-extract.js";
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const CONCURRENT_LIMIT = 3;
+const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
 // "Blocked" and "Hostname not allowed" come from the SSRF guard and domain policy.
 // A hosted fallback would fetch the same target, so they must not be retried.
@@ -418,6 +421,11 @@ export async function extractContent(
 		};
 	}
 
+	const localPath = localFilePath(url);
+	if (localPath && /\.pdf$/i.test(localPath)) {
+		return extractLocalPdf(url, resolve(localPath));
+	}
+
 	if (!parsedUrl) {
 		return { url, title: "", content: "", error: "Invalid URL" };
 	}
@@ -469,6 +477,31 @@ export async function extractContent(
 
 	if (signal?.aborted) return abortedResult(url);
 	return httpResult;
+}
+
+async function extractLocalPdf(url: string, path: string): Promise<ExtractedContent> {
+	try {
+		const info = await stat(path).catch(() => null);
+		if (!info?.isFile()) return { url, title: "", content: "", error: `File not found: ${path}` };
+		if (info.size > MAX_PDF_BYTES) {
+			return {
+				url,
+				title: "",
+				content: "",
+				error: `PDF too large (${Math.round(info.size / 1024 / 1024)}MB, max 20MB)`,
+			};
+		}
+		const buffer = await readFile(path);
+		const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+		const result = await extractPDFToMarkdown(bytes, path);
+		return { url, title: result.title, content: pdfContent(result.outputPath, result.content), error: null };
+	} catch (err) {
+		return { url, title: "", content: "", error: `PDF extraction failed: ${errorMessage(err)}` };
+	}
+}
+
+function pdfContent(outputPath: string, markdown: string): string {
+	return `PDF extracted and saved to: ${outputPath}\n\n${markdown}`;
 }
 
 function isLikelyJSRendered(html: string): boolean {
@@ -683,7 +716,7 @@ async function extractViaHttp(
 		const contentLengthHeader = response.headers.get("content-length");
 		const contentType = response.headers.get("content-type") || "";
 		const isPDFContent = isPDF(url, contentType);
-		const maxResponseSize = isPDFContent ? 20 * 1024 * 1024 : 5 * 1024 * 1024;
+		const maxResponseSize = isPDFContent ? MAX_PDF_BYTES : 5 * 1024 * 1024;
 		if (contentLengthHeader) {
 			const contentLength = parseInt(contentLengthHeader, 10);
 			if (contentLength > maxResponseSize) {
@@ -703,12 +736,7 @@ async function extractViaHttp(
 				const buffer = await response.arrayBuffer();
 				const result = await extractPDFToMarkdown(buffer, url);
 				activityMonitor.logComplete(activityId, response.status);
-				return {
-					url,
-					title: result.title,
-					content: `PDF extracted and saved to: ${result.outputPath}\n\nPages: ${result.pages}\nCharacters: ${result.chars}`,
-					error: null,
-				};
+				return { url, title: result.title, content: pdfContent(result.outputPath, result.content), error: null };
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				activityMonitor.logError(activityId, message);

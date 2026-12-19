@@ -17,7 +17,7 @@ pi install npm:@ryan_nookpi/pi-extension-web-access
 | 이름 | 종류 | 설명 |
 |---|---|---|
 | `web_search` | 도구 | Exa 또는 Codex 구독 OpenAI로 검색합니다(`provider`). `queries`로 여러 검색을 한 번에 보내고, `includeContent`로 본문을 백그라운드에서 받아둘 수 있습니다. `category`(`news`, `research paper`, `pdf`, `github` 등)로 Exa 결과 종류를 좁힐 수 있습니다 |
-| `fetch_content` | 도구 | 웹 페이지(서버가 마크다운을 주면 그대로 사용), PDF, GitHub 저장소·PR·이슈, YouTube·로컬 영상에서 텍스트를 추출합니다. `mode: "raw"`를 주면 HTTP(S) 응답 본문을 가공 없이 돌려줍니다 |
+| `fetch_content` | 도구 | 웹 페이지(서버가 마크다운을 주면 그대로 사용), PDF(URL·로컬 경로), GitHub 저장소·PR·이슈, YouTube·로컬 영상에서 텍스트를 추출합니다. `mode: "raw"`를 주면 HTTP(S) 응답 본문을 가공 없이 돌려줍니다 |
 | `get_search_content` | 도구 | 이전 `web_search`·`fetch_content` 결과의 본문을 다시 가져옵니다. `offset`/`limit`로 잘라 읽거나 `findText`로 일치 구절만 찾을 수 있습니다 |
 | `/search` | 명령어 | 저장된 검색 결과를 둘러보고 삭제합니다 |
 
@@ -42,6 +42,8 @@ OpenAI 검색은 Pi `/login`으로 로그인한 Codex(ChatGPT 구독) 자격이 
 ```
 fetch_content({ url: "https://example.com/api/items.json", mode: "raw" })
 ```
+
+PDF는 URL이든 로컬 경로(`/`, `./`, `../`, `~/`, `file://`)든 본문을 마크다운으로 돌려줍니다. 앞 100쪽까지, 파일은 20MB까지 읽습니다. 결과 맨 위에 사본 경로가 붙고, 사본은 임시 폴더의 `pi-web-pdf`(macOS는 `$TMPDIR/pi-web-pdf`)에 저장됩니다. 같은 URL이나 경로를 다시 읽으면 같은 파일을 덮어씁니다. 글자 층이 없는 스캔 PDF는 OCR을 하지 않으므로 빈 본문 대신 에러를 돌려줍니다.
 
 `github.com/<owner>/<repo>/pull/<n>`과 `/issues/<n>` URL(`#issuecomment-...`, `#discussion_r...` 앵커 포함)은 `gh api`로 가져와 제목, 상태, 본문, 대화 코멘트를 마크다운으로 렌더합니다. PR이면 브랜치, 변경 파일, 리뷰 결과, 리뷰 코멘트도 들어갑니다. 코멘트·파일은 목록마다 최대 300개(100개씩 3페이지)까지 읽고, 더 있으면 그렇다고 표시합니다. 앵커가 가리키는 코멘트가 목록에 없으면 따로 가져와 `[anchored]`로 표시하며, 그 코멘트가 URL의 PR·이슈에 속하지 않으면 쓰지 않습니다. `gh`가 없거나 로그인되지 않았거나 호출이 실패하면 일반 HTTP 추출로 넘어갑니다. 저장소 루트나 `blob`·`tree` URL은 기존 GitHub 저장소 처리를 그대로 탑니다.
 
@@ -92,7 +94,7 @@ get_search_content({ responseId: "abc123", urlIndex: 0, findText: ["timeout", "r
 
 `fetchContent.domainPolicy`는 선택 사항이고 생략하면 꺼집니다. 호스트 이름은 자기 자신과 서브도메인에 모두 매치되며, 두 목록에 다 걸리면 `deny`가 이깁니다. `allow`가 비어 있지 않으면 거기에 없는 호스트는 거부합니다. GitHub·YouTube처럼 별도 처리하는 URL과 redirect 대상에도 적용하고, 로컬 파일 경로는 대상이 아닙니다. 막힌 URL은 Jina Reader 폴백으로도 보내지 않습니다. 설정이 잘못되면 fetch를 허용하지 않고 에러를 돌려줍니다.
 
-Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운은 `~/.pi/web-access/state.json`에 있습니다. PDF 추출 결과는 기본적으로 `~/Downloads`에 저장됩니다.
+Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운은 `~/.pi/web-access/state.json`에 있습니다. PDF 사본은 임시 폴더의 `pi-web-pdf`에 저장됩니다.
 
 ## 선택 의존성
 
@@ -118,5 +120,6 @@ Exa 사용량은 `~/.pi/exa-usage.json`에 기록됩니다. 공급자 쿨다운�
 - `fetch_content` 전문을 `web-search-cache` 디스크 캐시에 저장하고 세션에는 참조만 남깁니다(원본 `storage.ts`). 원본의 research 결과 저장과, 여러 세션이 한 프로세스에서 같은 결과를 공유할 때 쓰는 holder 계수는 가져오지 않았습니다.
 - `get_search_content`에 `offset`/`limit`/`findText`/`findMode`를 추가했습니다(원본의 `content-find`). 검색 결과와 fetch 본문 모두에 적용되고, 원본의 research artifact 페이징과 검색 결과 페이지의 continuation 예산 계산은 가져오지 않았습니다.
 - Pi `codemode` 스크립트에 `web_search`·`fetch_content`의 구조화된 결과를 돌려줍니다(원본 0.37.0). 스크립트가 부른 `web_search`의 `includeContent`는 완료를 기다립니다. 원본의 `outputSchema`에 있던 `providers`, `mimeType`, `status` 필드는 이 fork에 해당 데이터가 없어 뺐고, MCP 서버 쪽 구조화 출력도 없습니다.
+- PDF 본문을 결과로 돌려주고 사본은 임시 폴더에 둡니다(원본 0.46.0). 로컬 PDF 경로도 읽습니다(원본 0.49.0). 원본의 Datalab·Gemini·자체 엔드포인트 PDF 엔진은 가져오지 않았고, 같은 출처의 사본은 새 파일을 만들지 않고 덮어씁니다.
 - Gemini·Perplexity·브라우저 쿠키 기반 경로를 제거했습니다.
 - 라이선스는 원본 MIT 표기를 유지합니다. `LICENSE`를 참고하세요.

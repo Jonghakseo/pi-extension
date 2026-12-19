@@ -1,3 +1,21 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Filesystem path for inputs written as a local path (`/`, `./`, `../`, `~/`) or a `file://` URL, else null. */
+export function localFilePath(input: string): string | null {
+	if (input.startsWith("file://")) {
+		try {
+			return fileURLToPath(input);
+		} catch {
+			return null;
+		}
+	}
+	if (input.startsWith("~/")) return join(homedir(), input.slice(2));
+	if (input.startsWith("/") || input.startsWith("./") || input.startsWith("../")) return input;
+	return null;
+}
+
 export function formatSeconds(s: number): string {
 	const h = Math.floor(s / 3600);
 	const m = Math.floor((s % 3600) / 60);
