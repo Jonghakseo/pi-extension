@@ -2,6 +2,30 @@
 
 이 문서는 `pi-extension` 모노레포를 Pi 본체의 다음 릴리스에 맞춰 업데이트할 때 같은 조사를 반복하지 않기 위한 기준 문서다.
 
+## 1.11.0 업데이트 조사 (2026-12-23)
+
+npm 최신이 `1.11.0`이다. 저장소 SDK를 `1.8.0 → 1.11.0`으로 올렸고 전역 설치는 바꾸지 않았다. coding-agent, pi-ai, pi-tui, agent [CHANGELOG](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/CHANGELOG.md)의 `1.9.0`, `1.9.1`, `1.10.0`, `1.11.0`을 읽고, 판단이 갈리는 항목은 `1.8.0`/`1.11.0` dist를 비교했다.
+
+| 변경 내역 | 저장소 영향과 조치 |
+| --- | --- |
+| `1.9.1` 시스템 프롬프트에 현재 모델을 알리는 `model` 섹션 추가, `1.10.0` `before_agent_start`에서도 모델 전환을 반영 | `cc-system-prompt`는 Pi 프롬프트를 세션에 한 번만 reminder로 주입해, 모델을 바꾸면 이전 모델 이름이 남는다. `model` 섹션을 reminder에서 빼고 매 실행 새로 만드는 시스템 프롬프트에 붙였다. `memory-layer`와 `subagent` persona는 매 실행 `event.systemPrompt`에 덧붙이므로 영향 없음. |
+| `1.10.0` `openai-codex`에 GPT-6.3 Astra 추가 | [Codex speed 문서](https://developers.openai.com/codex/speed)가 Fast mode 지원 모델로 명시해 `codex-fast-mode` 대상에 추가했다. 실제 요청 검증은 하지 않았다. |
+| coding-agent `1.10.0` Breaking: `codemode`의 `reachesTools`가 빈 목록을 반환 | `reachesTools` 사용처 없음. |
+| pi-tui `1.11.0` Breaking: `Spacer.render()`가 `readonly string[]` 반환 | `Spacer`는 자식 컴포넌트로만 쓴다. typecheck 통과. |
+| `1.11.0` `@` 파일 완성이 `@` 없는 경로를 삽입, `AutocompleteItem.trigger` 추가([#12758](https://github.com/earendil-works/pi/issues/12758)) | `subagent` 멘션 provider는 `>`만 직접 처리하고 나머지 항목은 그대로 넘긴다. `trigger` 처리는 `Editor`가 하므로 영향 없음. `ask-user-question` 입력란의 `@` 완성도 같은 동작을 상속한다. |
+| `1.11.0` 파일 도구가 경로 앞 `@`와 유니코드 공백을 유지 | 앞의 `@`를 떼는 우회 코드가 저장소에 없다. |
+| `1.11.0` `Box`가 배경 함수를 매 렌더 호출하지 않음([#13061](https://github.com/earendil-works/pi/pull/13061)) | `until`, `web-access`의 배경 함수는 테마만 읽는다. 테마가 바뀌면 Pi가 `invalidate()`를 호출한다. |
+| `1.11.0` Claude Opus 5.6, Sonnet 5.6 추가 | `task`의 anthropic 기본값(`claude-sonnet-5-5`, `claude-opus-5-5`)은 제품 결정이라 바꾸지 않았다. |
+| `1.11.0` provider가 API별 구현 목록(`chatApis` 등)으로 라우팅, `models.json`의 decision 모델 선언 | `codex-fast-mode`는 `api`와 `streamSimple`만 덮어쓴다. `task`의 classifier 조회 API는 그대로다. |
+| bash abort | `1.11.0` `bash.js`에도 `fsAccess()`와 `spawn()` 사이 중단 확인이 없어 patch 유지. |
+
+적용:
+- 루트 `devDependencies` 3개와 `pnpm.overrides` 4개를 `1.11.0`으로 변경. peer 범위 유지.
+- `bash.js`의 변경은 셸 설정 캐시뿐이라 hunk를 그대로 `patches/pi-coding-agent@1.11.0.patch`로 옮기고 `pnpm-workspace.yaml` 갱신. 설치본에서 원본 tarball과 다른 파일이 `dist/core/tools/bash.js` 하나임을 확인.
+- `pnpm-lock.yaml`: Pi 계열 `1.11.0`, `minimatch` 11.0.9 → 11.0.13.
+- 검증: `pnpm run verify:strict` 통과(Biome 529개 파일, 176개 파일 2,314개 테스트, 지정 소스 coverage 100%, 패키지별 테스트 포함). `env -i` 격리 환경에서 `discoverAndLoadExtensions()`로 28개 entrypoint 로드, errors 0건.
+- 실행 안 함: 실제 Pi TUI 확인, GPT-6.3 Astra 실제 요청.
+
 ## 1.8.0 업데이트 조사 (2026-12-05)
 
 npm 최신이 `1.8.0`이다. 저장소 SDK를 `1.7.0 → 1.8.0`으로 올렸고 전역 설치는 바꾸지 않았다. coding-agent [CHANGELOG `1.8.0`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/CHANGELOG.md)을 읽고, 판단이 갈리는 항목은 `1.7.0`/`1.8.0` tarball의 dist를 비교했다.
