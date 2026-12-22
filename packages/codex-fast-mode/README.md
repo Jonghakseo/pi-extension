@@ -4,7 +4,7 @@
 
 This extension helps pi use OpenAI Codex in a faster, lower-verbosity mode.
 
-It is intended for `openai-codex` with the supported `gpt-5.6`, `gpt-6`, `gpt-6.1`, and `gpt-6.2` models, when you want quick execution and shorter responses.
+It is intended for `openai-codex` with the supported `gpt-5.6`, `gpt-6`, `gpt-6.1`, `gpt-6.2`, and `gpt-6.3` models, when you want quick execution and shorter responses.
 
 ## Install
 
@@ -28,14 +28,14 @@ pi install npm:@ryan_nookpi/pi-extension-codex-fast-mode
 
 ## Notes
 
-- Target models: `openai-codex / gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-astra`, and `gpt-6.2-sol`. `gpt-5.4` and `gpt-5.5` are no longer targeted.
-- Command descriptions and status messages abbreviate the list as `gpt-5.6, gpt-6, gpt-6.1, gpt-6.2`; matching still uses the exact model IDs above.
-- This extension does not register models. `gpt-6.1-terra` needs Pi SDK `1.5.0` and the `gpt-6.2` models need `1.6.0`; Pi `1.6.0` made `gpt-6.2-sol` the default `openai-codex` model. Availability still depends on your account and workspace.
+- Target models: `openai-codex / gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol`, and `gpt-6.3-astra`. `gpt-5.4` and `gpt-5.5` are no longer targeted.
+- Command descriptions and status messages abbreviate the list as `gpt-5.6, gpt-6, gpt-6.1, gpt-6.2, gpt-6.3`; matching still uses the exact model IDs above.
+- This extension does not register models. `gpt-6.1-terra` needs Pi SDK `1.5.0`, the `gpt-6.2` models need `1.6.0`, and `gpt-6.3-astra` needs `1.10.0`; Pi `1.6.0` made `gpt-6.2-sol` the default `openai-codex` model. Availability still depends on your account and workspace.
 - OpenAI documents Fast mode usage at 2.5x the Standard rate for included subscription limits and 2x for purchased credits and Enterprise pay-as-you-go usage. These are billing multipliers, not speed increases.
 - Pi SDK `1.4.0` removed `openai-codex/gpt-5.5` because the Codex backend rejects it for ChatGPT accounts, so this extension no longer targets it.
 - It always applies `text.verbosity=low`.
 - When fast mode is enabled, it also injects `service_tier=priority` into the ChatGPT Codex backend request. The Codex CLI sends the same `priority` value for its Fast speed. Do not substitute the config value `fast` without verifying backend support.
-- Live requests with Pi SDK `1.0.1` succeeded for `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, and `gpt-6.1-sol` with `priority` and low verbosity. The backend returned `service_tier=default`, so this confirms request acceptance, not actual priority scheduling or a speed increase. `gpt-6.1-terra` and the `gpt-6.2` models are targeted because OpenAI lists them as Fast mode models; they have not been checked with a live request yet.
+- Live requests with Pi SDK `1.0.1` succeeded for `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, and `gpt-6.1-sol` with `priority` and low verbosity. The backend returned `service_tier=default`, so this confirms request acceptance, not actual priority scheduling or a speed increase. `gpt-6.1-terra`, the `gpt-6.2` models, and `gpt-6.3-astra` are targeted because OpenAI lists them as Fast mode models; they have not been checked with a live request yet.
 - The tier is injected into the request body, which Pi's usage accounting does not see. Pi prices the response at the tier the backend reports, and the backend has reported `default`, so usage costs show the Standard rate. Pi's `serviceTier` stream option would price the requested tier, but `streamSimple()` does not forward that option.
 - The setting is stored locally and persists across sessions.
 

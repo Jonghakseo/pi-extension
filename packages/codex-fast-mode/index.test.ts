@@ -26,7 +26,7 @@ import codexFastMode, {
 	shouldUseCodexFastBadge,
 } from "./index.ts";
 
-const SUPPORTED_MODEL_LABEL = "gpt-5.6, gpt-6, gpt-6.1, gpt-6.2";
+const SUPPORTED_MODEL_LABEL = "gpt-5.6, gpt-6, gpt-6.1, gpt-6.2, gpt-6.3";
 const SECOND_SUPPORTED_MODEL_ID = "gpt-5.6-sol";
 const GPT_56_SUPPORTED_MODEL_ID = "gpt-5.6-luna";
 const GPT_6_MODEL_IDS = [
@@ -37,6 +37,7 @@ const GPT_6_MODEL_IDS = [
 	"gpt-6.1-terra",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
+	"gpt-6.3-astra",
 ] as const;
 
 describe("codex fast mode", () => {

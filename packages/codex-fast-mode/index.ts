@@ -17,9 +17,10 @@ export const SUPPORTED_MODEL_IDS = [
 	"gpt-6.1-terra",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
+	"gpt-6.3-astra",
 ] as const;
 export const SUPPORTED_MODEL_ID = SUPPORTED_MODEL_IDS[0];
-const SUPPORTED_MODEL_LABEL = "gpt-5.6, gpt-6, gpt-6.1, gpt-6.2";
+const SUPPORTED_MODEL_LABEL = "gpt-5.6, gpt-6, gpt-6.1, gpt-6.2, gpt-6.3";
 
 type FastModeState = {
 	enabled: boolean;
