@@ -19,6 +19,7 @@ pi install npm:@ryan_nookpi/pi-extension-cc-system-prompt
 - Applies only when the selected model ID starts with `claude-`.
 - Replaces pi's system prompt with a Claude Code system prompt assembled from vendored prompt fragments.
 - Injects pi's original system prompt once as a persistent reminder message.
+- On Pi `1.9.1` and later, the section naming the active model goes into the replaced system prompt instead of the reminder, so it stays correct after a model switch.
 
 ## Notes
 

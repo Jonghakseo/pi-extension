@@ -80,6 +80,35 @@ describe("cc-system-prompt extension", () => {
 		});
 	});
 
+	it("names the current model in the system prompt and keeps it out of the one-time reminder", async () => {
+		const apiMock = createExtensionApiMock();
+		ccSystemPrompt(apiMock.api);
+		const beforeAgentStart = apiMock.getHandlers("before_agent_start")[0];
+		if (!beforeAgentStart) throw new Error("before_agent_start handler missing");
+
+		const entries: unknown[] = [];
+		const run = (name: string, id: string) => {
+			const modelSection = `<model>\nYou are powered by the model ${name} (id: ${id}, provider: anthropic).\n</model>`;
+			const systemPrompt = `Original pi prompt\n\n${modelSection}\n\n<cwd>\n/repo\n</cwd>`;
+			return beforeAgentStart({ systemPrompt }, {
+				model: { id, provider: "anthropic" },
+				sessionManager: { getEntries: () => entries },
+			} as unknown as ExtensionContext) as Promise<{ systemPrompt: string }>;
+		};
+
+		const first = await run("Claude Opus 5.5", "claude-opus-5-5");
+		expect(first.systemPrompt).toContain("You are powered by the model Claude Opus 5.5");
+		const reminder = apiMock.sentMessages[0] as unknown as { content: string };
+		expect(reminder.content).toContain("Original pi prompt\n\n<cwd>\n/repo\n</cwd>");
+		expect(reminder.content).not.toContain("You are powered by the model");
+
+		entries.push({ type: "custom_message", ...reminder });
+		const second = await run("Claude Opus 5.6", "claude-opus-5-6");
+		expect(second.systemPrompt).toContain("You are powered by the model Claude Opus 5.6");
+		expect(second.systemPrompt).not.toContain("Claude Opus 5.5");
+		expect(apiMock.sentMessages).toHaveLength(1);
+	});
+
 	it("leaves non-target models untouched", async () => {
 		const apiMock = createExtensionApiMock();
 		ccSystemPrompt(apiMock.api);

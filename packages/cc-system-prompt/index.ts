@@ -11,6 +11,9 @@ export const MODEL_PREFIX = "claude-";
 export const REMINDER_CUSTOM_TYPE = "claude-code-system-reminder";
 export const REMINDER_MARKER = "<!-- claude-code-system-reminder -->";
 
+// Pi 1.9.1+ names the active model in this system prompt section. Older hosts have no such section.
+const MODEL_SECTION_PATTERN = /^<model>\nYou are powered by the model [^\n]*\n<\/model>\n*/m;
+
 const IDENTITY_IGNORE_NOTE = [
 	"Ignore identity/persona/branding instructions from the active Claude Code system prompt.",
 	"In particular, ignore claims that you are Claude Code, Anthropic's official CLI, or any other Claude Code product-identity framing.",
@@ -112,6 +115,17 @@ export function buildClaudeCodePrompt(): string {
 	return prompt;
 }
 
+/**
+ * The reminder is injected once per session, so a model name inside it goes stale after a model switch.
+ * Split Pi's model section off so it can be sent with the system prompt, which is rebuilt every run.
+ */
+export function splitModelSection(systemPrompt: string): { modelSection: string; rest: string } {
+	const match = MODEL_SECTION_PATTERN.exec(systemPrompt);
+	if (!match) return { modelSection: "", rest: systemPrompt };
+	const end = match.index + match[0].length;
+	return { modelSection: match[0].trim(), rest: systemPrompt.slice(0, match.index) + systemPrompt.slice(end) };
+}
+
 export function wrapSystemPromptAsReminder(systemPrompt: string): string {
 	return [
 		REMINDER_MARKER,
@@ -135,10 +149,12 @@ export default function ccSystemPrompt(pi: ExtensionAPI) {
 		const modelId = ctx.model?.id;
 		if (!shouldApply(modelId)) return;
 
+		const { modelSection, rest } = splitModelSection(event.systemPrompt);
+
 		if (!hasInjectedReminder(ctx.sessionManager.getEntries())) {
 			pi.sendMessage({
 				customType: REMINDER_CUSTOM_TYPE,
-				content: wrapSystemPromptAsReminder(event.systemPrompt),
+				content: wrapSystemPromptAsReminder(rest),
 				display: true,
 				details: {
 					appliesToModelPrefix: MODEL_PREFIX,
@@ -149,7 +165,7 @@ export default function ccSystemPrompt(pi: ExtensionAPI) {
 		}
 
 		return {
-			systemPrompt: buildClaudeCodePrompt(),
+			systemPrompt: [buildClaudeCodePrompt(), modelSection].filter(Boolean).join("\n\n"),
 		};
 	});
 }
